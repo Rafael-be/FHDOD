@@ -26,11 +26,11 @@ integration("runtime RLS policies", () => {
           where schemaname = 'public' and policyname like 'fhdod_api_%'
           order by tablename, cmd
         `;
-        // 0014/0015 add ten policies; 0017 adds two legacy SELECT policies.
-        expect(policies).toHaveLength(79);
+        // Includes four report job policies from migration 0020.
+        expect(policies).toHaveLength(83);
         expect(policies.every((policy) => policy.roles.includes("fhdod_api"))).toBe(true);
         expect(policies.some((policy) => policy.cmd === "ALL" || (policy.cmd === "DELETE" &&
-          !["submission_form_drafts", "submission_form_draft_questions"].includes(policy.tablename)))).toBe(false);
+          !["submission_form_drafts", "submission_form_draft_questions", "report_jobs"].includes(policy.tablename)))).toBe(false);
         expect(policies).toEqual(expect.arrayContaining([
           expect.objectContaining({ tablename: "submission_session_questions", cmd: "SELECT" }),
           expect.objectContaining({ tablename: "submission_answers", cmd: "SELECT" }),
@@ -66,6 +66,7 @@ integration("runtime RLS policies", () => {
           expect.objectContaining({ tablename: "submission_form_drafts", cmd: "DELETE" }),
           expect.objectContaining({ tablename: "submission_form_draft_questions", cmd: "INSERT" }),
           expect.objectContaining({ tablename: "sector_current_forms", cmd: "UPDATE" }),
+          expect.objectContaining({ tablename: "report_jobs", cmd: "DELETE" }),
         ]));
 
         throw new Error(rollbackMarker);

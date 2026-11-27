@@ -39,6 +39,7 @@ import type { OmbudsmanService } from "./modules/ombudsman/ombudsman.service.js"
 import { ombudsmanRoutes } from "./modules/ombudsman/ombudsman.routes.js";
 import type { ReportsService } from "./modules/reports/reports.service.js";
 import { reportsRoutes } from "./modules/reports/reports.routes.js";
+import type { ReportJobs } from "./modules/reports/report-jobs.js";
 
 export interface AppDependencies {
   tvWallService?: TvWallService;
@@ -55,6 +56,7 @@ export interface AppDependencies {
   securityRateLimiter?: SecurityRateLimiter;
   ombudsmanService?: OmbudsmanService;
   reportsService?: ReportsService;
+  reportJobs?: ReportJobs;
 }
 
 function validateRuntimeDependencies(
@@ -130,7 +132,7 @@ export function createApp(config: AppConfig, dependencies: AppDependencies) {
   if (formDraftService) app.use("/api", formDraftRoutes(formDraftService, authService));
   if (dependencies.tvWallService) app.use("/api", wallConfigRoutes(dependencies.tvWallService, authService));
   if (dependencies.analyticsService) app.use("/api", analyticsRoutes(dependencies.analyticsService));
-  if (dependencies.reportsService) app.use("/api", reportsRoutes(dependencies.reportsService, authService));
+  if (dependencies.reportsService) app.use("/api", reportsRoutes(dependencies.reportsService, authService, dependencies.reportJobs));
   app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(openapiDocument, { explorer: false }));
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -32,6 +32,7 @@ import { OmbudsmanRepository } from "./modules/ombudsman/ombudsman.repository.js
 import { OmbudsmanService } from "./modules/ombudsman/ombudsman.service.js";
 import { ReportsRepository } from "./modules/reports/reports.repository.js";
 import { ReportsService } from "./modules/reports/reports.service.js";
+import { ReportJobs, ReportJobWorker, createThreadReportProcessor } from "./modules/reports/report-jobs.js";
 import {
   logServerShutdownTimedOut,
   logServerStarted,
@@ -84,6 +85,9 @@ async function startServer(): Promise<void> {
     config,
   );
   const analytics = new AnalyticsRepository(database.client);
+  const reportsService = new ReportsService(new ReportsRepository(database.client), new AnalyticsService(analytics), analytics);
+  const reportJobs = new ReportJobs(database.client, reportsService);
+  const reportWorker = new ReportJobWorker(new ReportJobs(database.client, reportsService, createThreadReportProcessor(config.DATABASE_URL)));
   const app = createApp(config, {
     authService,
     adminService: new AdminService(
@@ -95,7 +99,8 @@ async function startServer(): Promise<void> {
     auditService: new AuditService(new AuditRepository(database.client)),
     healthService,
     analyticsService: new AnalyticsService(analytics),
-    reportsService: new ReportsService(new ReportsRepository(database.client),new AnalyticsService(analytics),analytics),
+    reportsService,
+    reportJobs,
     tvWallService: new TvWallService(database.client, analytics),
     contentService: new ContentService(new ContentRepository(database.client)),
     shiftSheetService: new ShiftSheetService(new PostgresShiftSheetRepository(database.client), clock.now.bind(clock)),
@@ -106,6 +111,7 @@ async function startServer(): Promise<void> {
     ombudsmanService: new OmbudsmanService(new OmbudsmanRepository(database.client), clock),
   });
   const server = app.listen(config.PORT, () => logServerStarted(config.PORT));
+  reportWorker.start();
 
   let stopping = false;
 
@@ -115,6 +121,7 @@ async function startServer(): Promise<void> {
     }
 
     stopping = true;
+    reportWorker.stop();
     logServerStopping(signal);
 
     const timeout = setTimeout(() => {
