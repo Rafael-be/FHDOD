@@ -14,6 +14,15 @@ export interface ReportModel {
 }
 export class ReportsService {
   constructor(private readonly reports:ReportsRepository,private readonly analytics:AnalyticsService,private readonly analyticsRepository:AnalyticsRepository) {}
+  async authorize(actor:AuthIdentity,input:ReportRequest):Promise<void> {
+    if (input.type==="ombudsman" && actor.role!=="superuser") throw new DomainError("FORBIDDEN","Acesso à Ouvidoria restrito.",403);
+    if (input.type==="general" && input.sectorId) throw new DomainError("VALIDATION_ERROR","Relatório geral não aceita sectorId.",400);
+    if (input.sectorId) {
+      if (actor.role!=="superuser" && !(await this.analyticsRepository.sectorIds(actor.userId)).includes(input.sectorId))
+        throw new DomainError("FORBIDDEN","Setor fora do seu escopo.",403);
+      if (!(await this.reports.activeSector(input.sectorId))) throw new DomainError("SECTOR_NOT_FOUND","Setor inexistente ou inativo.",404);
+    }
+  }
   types(actor:AuthIdentity) {
     return (Object.entries(descriptions) as [ReportRequest["type"],string][])
       .filter(([type]) => type!=="ombudsman" || actor.role==="superuser")
