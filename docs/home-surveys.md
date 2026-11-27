@@ -2,6 +2,8 @@
 
 A funcionalidade usa campanhas e respostas próprias. Ela não grava em `submission_sessions`, não altera Analytics, TV Wall nem relatórios presenciais. A migration incremental `0021_home_surveys_48h.sql` cria seis tabelas, índices, políticas de acesso da conta da API e vínculos às versões publicadas de formulários.
 
+`0022_home_surveys_integrity.sql` acrescenta vínculos compostos por campanha entre convite, resposta e pergunta, e fixa a versão da pergunta à versão associada ao setor da campanha. Respostas existentes recebem `campaign_id` a partir do convite; dados inconsistentes fazem a migration falhar, sem exclusão automática.
+
 ## Fluxo
 
 1. Um superusuário ou gestor de todos os setores da campanha cria a campanha com setores e perguntas escolhidas dos formulários publicados. O texto, a posição e a versão de cada pergunta são preservados na campanha. Cada setor precisa conter uma pergunta NPS e uma pergunta padrão.

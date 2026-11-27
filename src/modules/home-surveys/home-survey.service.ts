@@ -197,11 +197,11 @@ export class HomeSurveyService {
           throw new DomainError("INVALID_ANSWER", "Resposta inválida para o formulário.", 400);
       }
       const id = randomUUID(), completedAt = this.now().toISOString();
-      await sql`insert into home_survey_responses(id,invite_id,completed_at) values (${id},${invite.id},${completedAt})`;
+      await sql`insert into home_survey_responses(id,invite_id,campaign_id,completed_at) values (${id},${invite.id},${invite.campaignId},${completedAt})`;
       for (const q of questions) {
         const answer = byId.get(q.id)!;
-        await sql`insert into home_survey_answers(response_id,question_id,status,score)
-          values (${id},${q.id},${answer.status}::answer_status,${answer.score})`;
+        await sql`insert into home_survey_answers(response_id,question_id,campaign_id,status,score)
+          values (${id},${q.id},${invite.campaignId},${answer.status}::answer_status,${answer.score})`;
       }
       await sql`update home_survey_invites set responded_at=${completedAt} where id=${invite.id}`;
       return { status: "responded" as const, completedAt };

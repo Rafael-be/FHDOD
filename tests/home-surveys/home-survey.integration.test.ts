@@ -1,4 +1,5 @@
 import postgres from "postgres";
+import { randomUUID } from "node:crypto";
 import { HomeSurveyService } from "../../src/modules/home-surveys/home-survey.service.js";
 import { AnalyticsRepository } from "../../src/modules/analytics/analytics.repository.js";
 import { createFormFixture } from "../helpers/form-fixture.js";
@@ -42,6 +43,27 @@ integration("48-hour home surveys on a disposable PostgreSQL", () => {
       await expect(service.submit(first!.token, answers.slice(1))).rejects.toMatchObject({ code: "INVALID_ANSWER" });
       expect(await service.submit(first!.token, answers)).toMatchObject({ status: "responded" });
       await expect(service.submit(first!.token, answers)).rejects.toMatchObject({ code: "INVITE_RESPONDED" });
+      const secondCampaign = await service.createCampaign(admin, { name: "Outra campanha", sectorIds: [fixture.sectorId] });
+      const secondDetail = await service.campaignDetail(admin, secondCampaign.id);
+      const [otherInvite] = await service.createInvites(admin, secondCampaign.id, 1);
+      const otherSectorQuestion = detail.questions.find(q => q.sectorId === fixture.otherSectorId)!;
+      await expect(sql`insert into home_survey_questions
+        (campaign_id,sector_id,form_version_id,question_id,question_version_id,text,position,is_nps,question_kind)
+        values (${campaign.id},${fixture.sectorId},${otherSectorQuestion.formVersionId},${otherSectorQuestion.questionId},
+          ${otherSectorQuestion.questionVersionId},${otherSectorQuestion.text},999,${otherSectorQuestion.isNps},${otherSectorQuestion.questionKind}::question_kind)`)
+        .rejects.toMatchObject({ code: "23503" });
+      await expect(sql`insert into home_survey_questions
+        (campaign_id,sector_id,form_version_id,question_id,question_version_id,text,position,is_nps,question_kind)
+        values (${secondCampaign.id},${fixture.otherSectorId},${otherSectorQuestion.formVersionId},${otherSectorQuestion.questionId},
+          ${otherSectorQuestion.questionVersionId},${otherSectorQuestion.text},999,${otherSectorQuestion.isNps},${otherSectorQuestion.questionKind}::question_kind)`)
+        .rejects.toMatchObject({ code: "23503" });
+      const [firstResponse] = await sql<{ id: string }[]>`select r.id from home_survey_responses r where r.invite_id=${first!.id}`;
+      await expect(sql`insert into home_survey_answers(response_id,question_id,campaign_id,status,score)
+        values (${firstResponse!.id},${secondDetail.questions[0]!.id},${campaign.id},'answered',5)`)
+        .rejects.toMatchObject({ code: "23503" });
+      await expect(sql`insert into home_survey_responses(id,invite_id,campaign_id)
+        values (${randomUUID()},${otherInvite!.id},${campaign.id})`)
+        .rejects.toMatchObject({ code: "23503" });
       await service.markSent(admin, second!.id);
       await service.revoke(admin, third!.id);
       await expect(service.publicForm(third!.token)).rejects.toMatchObject({ code: "INVITE_REVOKED" });
