@@ -33,6 +33,7 @@ import { OmbudsmanService } from "./modules/ombudsman/ombudsman.service.js";
 import { ReportsRepository } from "./modules/reports/reports.repository.js";
 import { ReportsService } from "./modules/reports/reports.service.js";
 import { ReportJobs, ReportJobWorker, createThreadReportProcessor } from "./modules/reports/report-jobs.js";
+import { HomeSurveyService } from "./modules/home-surveys/home-survey.service.js";
 import {
   logServerShutdownTimedOut,
   logServerStarted,
@@ -101,6 +102,7 @@ async function startServer(): Promise<void> {
     analyticsService: new AnalyticsService(analytics),
     reportsService,
     reportJobs,
+    homeSurveyService: new HomeSurveyService(database.client, config.JWT_SECRET),
     tvWallService: new TvWallService(database.client, analytics),
     contentService: new ContentService(new ContentRepository(database.client)),
     shiftSheetService: new ShiftSheetService(new PostgresShiftSheetRepository(database.client), clock.now.bind(clock)),
