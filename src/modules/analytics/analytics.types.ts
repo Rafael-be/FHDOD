@@ -4,6 +4,7 @@ export interface AnalyticsFilter {
   sectorId?: number;
   sectorIds?: number[];
   shiftRangeId?: number;
+  shiftName?: "Madrugada" | "Dia" | "Noite";
 }
 
 interface ScoreBucket {

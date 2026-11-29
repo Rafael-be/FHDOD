@@ -127,7 +127,7 @@ A última confirmação em ordem conclui a sessão. Um fechamento voluntário pr
 
 ### Indicadores administrativos
 
-GET `/api/analytics/dashboard` e GET `/api/analytics/global-questions` exigem cookie `access_token` de superusuário ou gestor com senha definitiva. Envie `from` e `to` em ISO 8601 com offset, intervalo crescente de até 366 dias. Uma consulta de dois setores pode usar `?from=2026-11-01T03:00:00Z&to=2026-12-01T03:00:00Z&sectorIds=2,7`. Use `sectorId` para um setor ou `sectorIds` para até 200 IDs distintos. A ausência desses filtros seleciona todos os setores autorizados. `shiftRangeId` é opcional nos dois endpoints. Um único setor solicitado fora do escopo do gestor invalida a solicitação inteira.
+GET `/api/analytics/dashboard` e GET `/api/analytics/global-questions` exigem cookie `access_token` de superusuário ou gestor com senha definitiva. Envie `from` e `to` em ISO 8601 com offset, intervalo crescente de até 366 dias. Uma consulta de dois setores pode usar `?from=2026-11-01T03:00:00Z&to=2026-12-01T03:00:00Z&sectorIds=2,7`. Use `sectorId` para um setor ou `sectorIds` para até 200 IDs distintos. A ausência desses filtros seleciona todos os setores autorizados. `shiftRangeId` filtra uma faixa histórica exata; `shiftName` aceita `Madrugada`, `Dia` ou `Noite` e agrega faixas históricas com esse nome. Use somente um desses filtros de turno por consulta. Um único setor solicitado fora do escopo do gestor invalida a solicitação inteira.
 
 ### Agregados para os painéis de qualidade
 
