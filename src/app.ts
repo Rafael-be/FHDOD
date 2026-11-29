@@ -39,6 +39,9 @@ import type { OmbudsmanService } from "./modules/ombudsman/ombudsman.service.js"
 import { ombudsmanRoutes } from "./modules/ombudsman/ombudsman.routes.js";
 import type { ReportsService } from "./modules/reports/reports.service.js";
 import { reportsRoutes } from "./modules/reports/reports.routes.js";
+import type { ReportJobs } from "./modules/reports/report-jobs.js";
+import type { HomeSurveyService } from "./modules/home-surveys/home-survey.service.js";
+import { homeSurveyRoutes, publicHomeSurveyRoutes } from "./modules/home-surveys/home-survey.routes.js";
 
 export interface AppDependencies {
   tvWallService?: TvWallService;
@@ -55,6 +58,8 @@ export interface AppDependencies {
   securityRateLimiter?: SecurityRateLimiter;
   ombudsmanService?: OmbudsmanService;
   reportsService?: ReportsService;
+  reportJobs?: ReportJobs;
+  homeSurveyService?: HomeSurveyService;
 }
 
 function validateRuntimeDependencies(
@@ -110,6 +115,7 @@ export function createApp(config: AppConfig, dependencies: AppDependencies) {
   if (submissionService) { app.use("/api", submissionRoutes(submissionService, securityRateLimiter, config.RATE_LIMIT_SUBMISSION_PER_IP)); app.use("/api", submissionAnswerRoutes(submissionService, securityRateLimiter, config.RATE_LIMIT_SUBMISSION_PER_IP)); app.use("/api", submissionRestartRoutes(submissionService, securityRateLimiter, config.RATE_LIMIT_SUBMISSION_PER_IP)); }
   if (contentService) app.use("/api", contentRoutes(contentService, authService));
   if (ombudsmanService) app.use("/api", ombudsmanRoutes(ombudsmanService, authService, securityRateLimiter, config.RATE_LIMIT_SUBMISSION_PER_IP));
+  if (dependencies.homeSurveyService) app.use("/api", publicHomeSurveyRoutes(dependencies.homeSurveyService, securityRateLimiter, config.RATE_LIMIT_SUBMISSION_PER_IP));
   if (dependencies.tvWallService) {
     const publicWallMiddleware = securityRateLimiter
       ? rateLimitByIp(securityRateLimiter, "tv-wall-public", { limit: config.RATE_LIMIT_TV_WALL_PER_IP ?? 120, windowSeconds: 60 }, "TV_WALL_RATE_LIMITED", "Muitas solicitações ao TV Wall. Aguarde um momento.")
@@ -130,7 +136,8 @@ export function createApp(config: AppConfig, dependencies: AppDependencies) {
   if (formDraftService) app.use("/api", formDraftRoutes(formDraftService, authService));
   if (dependencies.tvWallService) app.use("/api", wallConfigRoutes(dependencies.tvWallService, authService));
   if (dependencies.analyticsService) app.use("/api", analyticsRoutes(dependencies.analyticsService));
-  if (dependencies.reportsService) app.use("/api", reportsRoutes(dependencies.reportsService, authService));
+  if (dependencies.reportsService) app.use("/api", reportsRoutes(dependencies.reportsService, authService, dependencies.reportJobs));
+  if (dependencies.homeSurveyService) app.use("/api", homeSurveyRoutes(dependencies.homeSurveyService, authService));
   app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(openapiDocument, { explorer: false }));
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -1,6 +1,9 @@
 import type { NextFunction, Request, Response } from "express";
 
 const SENSITIVE_VALUE = /((?:password|pass|token|secret|hash|cookie|authorization|email)[\s=:]+)([^\s,;}]*)/gi;
+export const safeRequestOperation = (request: Pick<Request, "method" | "path">) =>
+  `${request.method} ${request.path.replace(/(\/api\/public\/home-surveys\/|\/public\/home-surveys\/)[A-Za-z0-9_-]+/, "$1:token")}`;
+const operation = safeRequestOperation;
 export type AuthenticationFailureReason = "jwt_invalid" | "jwt_expired" | "jwt_claim_invalid" | "jwt_subject_invalid" | "session_id_invalid" | "session_not_found" | "session_subject_mismatch" | "session_revoked" | "session_expired" | "session_idle_expired" | "user_inactive" | "csrf_invalid" | "database_query_failed";
 export type LoginRateLimitEvent = "auth.login_failure_counted" | "auth.login_failure_limit_reached" | "auth.login_failure_blocked" | "auth.login_failure_window_expired";
 
@@ -25,7 +28,7 @@ export function logInternalError(error: unknown, request: Pick<Request, "method"
   process.stderr.write(`${JSON.stringify({
     level: "error",
     event: "http.request_failed",
-    operation: `${request.method} ${request.path}`,
+    operation: operation(request),
     error: details,
   })}\n`);
 }
@@ -35,19 +38,19 @@ export function httpRequestLogger(request: Request, response: Response, next: Ne
   const startedAt = process.hrtime.bigint();
   response.once("finish", () => {
     const durationMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
-    process.stdout.write(`${JSON.stringify({ level: "info", event: "http.request_completed", operation: `${request.method} ${request.path}`, status: response.statusCode, durationMs: Number(durationMs.toFixed(2)) })}\n`);
+    process.stdout.write(`${JSON.stringify({ level: "info", event: "http.request_completed", operation: operation(request), status: response.statusCode, durationMs: Number(durationMs.toFixed(2)) })}\n`);
   });
   next();
 }
 
 /** Records controlled client rejections once, using the public error code but never its input values. */
 export function logRequestRejection(code: string, status: number, request: Pick<Request, "method" | "path">): void {
-  process.stderr.write(`${JSON.stringify({ level: "warn", event: "http.request_rejected", operation: `${request.method} ${request.path}`, code, status })}\n`);
+  process.stderr.write(`${JSON.stringify({ level: "warn", event: "http.request_rejected", operation: operation(request), code, status })}\n`);
 }
 
 /** Records schema failures by field and rule only; never serializes parsed input or invalid values. */
 export function logValidationFailure(request: Pick<Request, "method" | "path">, fields: string[], issues: string[]): void {
-  process.stderr.write(`${JSON.stringify({ level: "warn", event: "http.validation_failed", operation: `${request.method} ${request.path}`, fields, issues })}\n`);
+  process.stderr.write(`${JSON.stringify({ level: "warn", event: "http.validation_failed", operation: operation(request), fields, issues })}\n`);
 }
 
 export function logServerStarted(port: number): void { process.stdout.write(`${JSON.stringify({ level: "info", event: "server.started", port })}\n`); }

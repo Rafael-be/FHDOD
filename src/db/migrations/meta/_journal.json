@@ -141,6 +141,27 @@
       "when": 1795377610000,
       "tag": "0019_fix_ombudsman_shift_reference",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795377611000,
+      "tag": "0020_report_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795377612000,
+      "tag": "0021_home_surveys_48h",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795377613000,
+      "tag": "0022_home_surveys_integrity",
+      "breakpoints": true
     }
   ]
 }

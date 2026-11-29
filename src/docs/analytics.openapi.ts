@@ -4,6 +4,7 @@ const filters = [
   { in: "query", name: "sectorId", schema: id },
   { in: "query", name: "sectorIds", description: "Até 200 IDs separados por vírgula. Exclusivo com sectorId.", schema: { type: "string", example: "1,2" } },
   { in: "query", name: "shiftRangeId", schema: id },
+  { in: "query", name: "shiftName", description: "Nome do turno em todas as faixas históricas; exclusivo com shiftRangeId.", schema: { type: "string", enum: ["Madrugada", "Dia", "Noite"] } },
 ];
 const cookie = [{ cookieAuth: [] }];
 const authErrors = { "401": { description: "UNAUTHENTICATED" }, "403": { description: "FORBIDDEN ou PASSWORD_CHANGE_REQUIRED" } };

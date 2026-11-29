@@ -7,6 +7,10 @@ export interface TicketSummary { total:number; resolved:number; pending:number; 
   bySector:{sectorId:number;sectorName:string;tickets:number}[]; daily:{day:string;tickets:number}[]; }
 export class ReportsRepository {
   constructor(private readonly sql:postgres.Sql) {}
+  async activeSector(id:number):Promise<boolean> {
+    const [row]=await this.sql`select id from sectors where id=${id} and deleted_at is null`;
+    return Boolean(row);
+  }
   async dailySessions(filter:AnalyticsFilter,allowed:number[]|null):Promise<{day:string;started:number;complete:number}[]> {
     return this.sql<{day:string;started:number;complete:number}[]>`
       select (started_at at time zone 'America/Sao_Paulo')::date::text as day,

@@ -15,6 +15,19 @@ it("requires identity and validates bounded timezone-aware periods", async () =>
     .expect(({body}) => expect(body.data.sessions.started).toBe(0));
 });
 
+it("accepts a named shift and rejects conflicting shift filters", async () => {
+  const received: unknown[] = [];
+  const app = express();
+  app.use((req, _res, next) => { req.identity = { userId: 1, sessionId: "test", role: "superuser", mustChangePassword: false }; next(); });
+  app.use(analyticsRoutes({ dashboard: async (_actor: unknown, filter: unknown) => { received.push(filter); return {}; } } as unknown as AnalyticsService));
+  app.use(errorHandler);
+  const range = { from: "2050-01-01T00:00:00Z", to: "2050-01-02T00:00:00Z" };
+  await request(app).get("/analytics/dashboard").query({ ...range, shiftName: "Dia" }).expect(200);
+  expect(received).toEqual([{ ...range, shiftName: "Dia" }]);
+  await request(app).get("/analytics/dashboard").query({ ...range, shiftName: "Dia", shiftRangeId: 1 }).expect(400);
+  await request(app).get("/analytics/dashboard").query({ ...range, shiftName: "Outro" }).expect(400);
+});
+
 it("passes selected IDs to the global question service and rejects ambiguous sector filters", async () => {
   const calls: unknown[] = [];
   const app = express();

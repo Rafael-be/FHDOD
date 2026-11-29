@@ -13,6 +13,16 @@ export const tvSettings = z.strictObject({
   message: "Selecione ao menos um setor para publicar indicadores.", path: ["sectorIds"],
 });
 type Settings = z.infer<typeof tvSettings>;
+const nullablePercentage = z.number().int().min(0).max(100).nullable();
+const wallValues = z.strictObject({
+  completionRate: nullablePercentage,
+  nps: z.number().int().min(-100).max(100).nullable(),
+  npsGroups: z.strictObject({
+    promoters: z.number().int().min(0).max(100),
+    passives: z.number().int().min(0).max(100),
+    detractors: z.number().int().min(0).max(100),
+  }).nullable(),
+});
 
 const hospitalDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" });
 
@@ -50,7 +60,13 @@ export class TvWallService {
       this.cache = { key, until: now.getTime() + 30_000, values };
       void values.catch(() => { if (this.cache?.values === values) this.cache = undefined; });
     }
-    const metrics = await this.cache.values;
+    const values = this.cache.values;
+    const parsed = wallValues.safeParse(await values);
+    if (!parsed.success) {
+      if (this.cache?.values === values) this.cache = undefined;
+      throw new Error("Agregados inválidos da TV Wall.");
+    }
+    const metrics = parsed.data;
     return { refreshSeconds, periodDays, indicators: indicators.map(id => ({ id, value: metrics[id] })) };
   }
 }

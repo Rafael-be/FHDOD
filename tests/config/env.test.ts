@@ -19,7 +19,14 @@ describe("configuration boundaries", () => {
       NODE_ENV: "development",
       CACHE_ENABLED: false,
       CACHE_QUESTIONS_TTL_SECONDS: 60,
+      REPORT_WORKER_ENABLED: false,
     });
+  });
+
+  it("requires an explicit true value to enable report processing", () => {
+    expect(loadConfig({ ...runtimeEnvironment, REPORT_WORKER_ENABLED: "true" }).REPORT_WORKER_ENABLED).toBe(true);
+    expect(loadConfig({ ...runtimeEnvironment, REPORT_WORKER_ENABLED: "false" }).REPORT_WORKER_ENABLED).toBe(false);
+    expect(() => loadConfig({ ...runtimeEnvironment, REPORT_WORKER_ENABLED: "1" })).toThrow("REPORT_WORKER_ENABLED");
   });
 
   it("requires migration credentials only for offline operations", () => {

@@ -54,4 +54,5 @@ function validate(value:{type:string;from?:string;to?:string;sectorId?:number|nu
 }
 export const reportRequest=base.superRefine(validate).transform(normalize);
 export const downloadRequest=base.safeExtend({format:z.enum(["pdf","xlsx"])}).superRefine(validate).transform(normalize);
+export const previewJobRequest=reportRequest.transform(input=>({...input,format:"json" as const}));
 export type ReportRequest=z.output<typeof reportRequest>;

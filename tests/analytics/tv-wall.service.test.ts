@@ -1,0 +1,66 @@
+import type postgres from "postgres";
+import { TvWallService } from "../../src/modules/analytics/tv-wall.service.js";
+import type { AnalyticsRepository } from "../../src/modules/analytics/analytics.repository.js";
+
+const settings = { indicators: ["completionRate", "nps", "npsGroups"] as ("completionRate" | "nps" | "npsGroups")[], sectorIds: [7], periodDays: 7, refreshSeconds: 60 };
+function fixture(value: unknown) {
+  let current = settings;
+  let configurationReads = 0, metricReads = 0;
+  const sql = (async (parts: TemplateStringsArray) => {
+    if (parts[0]?.includes("update tv_wall_configuration")) return [{ settings: current }];
+    configurationReads++;
+    return [{ settings: current }];
+  }) as unknown as postgres.Sql;
+  const analytics = { wallMetrics: async (filter: unknown, sectors: unknown) => {
+    metricReads++;
+    expect(filter).toEqual({ from: "2026-11-20 00:00 America/Sao_Paulo", to: "2026-11-27 00:00 America/Sao_Paulo" });
+    expect(sectors).toEqual([7]);
+    return value;
+  } } as AnalyticsRepository;
+  return { service: new TvWallService(sql, analytics), readings: () => ({ configurationReads, metricReads }), change: (next: typeof settings) => { current = next; } };
+}
+
+test("returns only valid, finite contract values and keeps semantic nulls", async () => {
+  const { service, readings } = fixture({ completionRate: null, nps: -20, npsGroups: { promoters: 20, passives: 40, detractors: 40 } });
+  const now = new Date("2026-11-27T12:00:00Z");
+  const expected = { refreshSeconds: 60, periodDays: 7, indicators: [
+    { id: "completionRate", value: null }, { id: "nps", value: -20 },
+    { id: "npsGroups", value: { promoters: 20, passives: 40, detractors: 40 } },
+  ] };
+  expect(await service.display(now)).toEqual(expected);
+  expect(await service.display(new Date(now.getTime() + 10_000))).toEqual(expected);
+  expect(readings()).toEqual({ configurationReads: 2, metricReads: 1 });
+  expect(await service.display(new Date(now.getTime() + 31_000))).toEqual(expected);
+  expect(readings()).toEqual({ configurationReads: 3, metricReads: 2 });
+});
+
+test.each([
+  { completionRate: Number.NaN, nps: null, npsGroups: null },
+  { completionRate: Infinity, nps: null, npsGroups: null },
+  { completionRate: 20, nps: "8", npsGroups: null },
+  { completionRate: 20, nps: null },
+  { completionRate: 20, nps: null, npsGroups: { promoters: 30, passives: null, detractors: 70 } },
+])("rejects malformed aggregates without emitting apparently valid indicators", async value => {
+  const { service, readings } = fixture(value);
+  const now = new Date("2026-11-27T12:00:00Z");
+  await expect(service.display(now)).rejects.toThrow("Agregados inválidos");
+  await expect(service.display(now)).rejects.toThrow("Agregados inválidos");
+  expect(readings().metricReads).toBe(2);
+});
+
+test("does not turn a failed aggregate query into zero and retries on the next request", async () => {
+  let calls = 0;
+  const sql = (async () => [{ settings }]) as unknown as postgres.Sql;
+  const analytics = { wallMetrics: async () => {
+    calls++;
+    if (calls === 1) throw new Error("database unavailable");
+    return { completionRate: null, nps: null, npsGroups: null };
+  } } as AnalyticsRepository;
+  const service = new TvWallService(sql, analytics);
+  const now = new Date("2026-11-27T12:00:00Z");
+  await expect(service.display(now)).rejects.toThrow("database unavailable");
+  expect((await service.display(now)).indicators).toEqual([
+    { id: "completionRate", value: null }, { id: "nps", value: null }, { id: "npsGroups", value: null },
+  ]);
+  expect(calls).toBe(2);
+});
