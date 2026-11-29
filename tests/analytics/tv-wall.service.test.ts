@@ -47,3 +47,20 @@ test.each([
   await expect(service.display(now)).rejects.toThrow("Agregados inválidos");
   expect(readings().metricReads).toBe(2);
 });
+
+test("does not turn a failed aggregate query into zero and retries on the next request", async () => {
+  let calls = 0;
+  const sql = (async () => [{ settings }]) as unknown as postgres.Sql;
+  const analytics = { wallMetrics: async () => {
+    calls++;
+    if (calls === 1) throw new Error("database unavailable");
+    return { completionRate: null, nps: null, npsGroups: null };
+  } } as AnalyticsRepository;
+  const service = new TvWallService(sql, analytics);
+  const now = new Date("2026-11-27T12:00:00Z");
+  await expect(service.display(now)).rejects.toThrow("database unavailable");
+  expect((await service.display(now)).indicators).toEqual([
+    { id: "completionRate", value: null }, { id: "nps", value: null }, { id: "npsGroups", value: null },
+  ]);
+  expect(calls).toBe(2);
+});
