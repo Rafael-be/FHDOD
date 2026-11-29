@@ -88,7 +88,9 @@ async function startServer(): Promise<void> {
   const analytics = new AnalyticsRepository(database.client);
   const reportsService = new ReportsService(new ReportsRepository(database.client), new AnalyticsService(analytics), analytics);
   const reportJobs = new ReportJobs(database.client, reportsService);
-  const reportWorker = new ReportJobWorker(new ReportJobs(database.client, reportsService, createThreadReportProcessor(config.DATABASE_URL)));
+  const reportWorker = config.REPORT_WORKER_ENABLED
+    ? new ReportJobWorker(new ReportJobs(database.client, reportsService, createThreadReportProcessor(config.DATABASE_URL)))
+    : undefined;
   const app = createApp(config, {
     authService,
     adminService: new AdminService(
@@ -113,7 +115,7 @@ async function startServer(): Promise<void> {
     ombudsmanService: new OmbudsmanService(new OmbudsmanRepository(database.client), clock),
   });
   const server = app.listen(config.PORT, () => logServerStarted(config.PORT));
-  reportWorker.start();
+  reportWorker?.start();
 
   let stopping = false;
 
@@ -123,7 +125,7 @@ async function startServer(): Promise<void> {
     }
 
     stopping = true;
-    reportWorker.stop();
+    reportWorker?.stop();
     logServerStopping(signal);
 
     const timeout = setTimeout(() => {
