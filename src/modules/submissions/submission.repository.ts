@@ -111,17 +111,26 @@ export class PostgresSubmissionRepository implements SubmissionRepository {
   }
   async createSessionSnapshot(input: SubmissionStart, expectedFormVersionId?: number) {
     const shifts = await this.measured("shift_query", () => this.sql<{ versionId: number; rangeId: number }[]>`
-      select distinct v.id as "versionId", r.id as "rangeId"
+      select v.id as "versionId", r.id as "rangeId"
       from shift_sheet_versions v
       join sector_shift_ranges r on r.shift_sheet_version_id = v.id and r.sector_id = ${input.sectorId}
-      left join employee_shift_assignments a on a.shift_sheet_version_id = v.id and a.sector_id = r.sector_id and a.shift_range_id = r.id
       join sectors s on s.id = r.sector_id and s.deleted_at is null
       where v.is_current = true and (
-        (r.ends_at > r.starts_at and coalesce(r.day_of_week, a.day_of_week) = ${input.dayOfWeek}
+        (r.ends_at > r.starts_at
+          and (r.day_of_week = ${input.dayOfWeek} or (r.day_of_week is null and exists (
+            select 1 from employee_shift_assignments a
+            where a.shift_sheet_version_id = v.id and a.sector_id = r.sector_id and a.shift_range_id = r.id
+              and a.day_of_week = ${input.dayOfWeek})))
           and ${input.localTime}::time >= r.starts_at and ${input.localTime}::time < r.ends_at)
         or (r.ends_at < r.starts_at and (
-          (coalesce(r.day_of_week, a.day_of_week) = ${input.dayOfWeek} and ${input.localTime}::time >= r.starts_at)
-          or (coalesce(r.day_of_week, a.day_of_week) = ${input.previousDayOfWeek} and ${input.localTime}::time < r.ends_at))))`);
+          ((r.day_of_week = ${input.dayOfWeek} or (r.day_of_week is null and exists (
+            select 1 from employee_shift_assignments a
+            where a.shift_sheet_version_id = v.id and a.sector_id = r.sector_id and a.shift_range_id = r.id
+              and a.day_of_week = ${input.dayOfWeek}))) and ${input.localTime}::time >= r.starts_at)
+          or ((r.day_of_week = ${input.previousDayOfWeek} or (r.day_of_week is null and exists (
+            select 1 from employee_shift_assignments a
+            where a.shift_sheet_version_id = v.id and a.sector_id = r.sector_id and a.shift_range_id = r.id
+              and a.day_of_week = ${input.previousDayOfWeek}))) and ${input.localTime}::time < r.ends_at))))`);
     if (shifts.length > 1) throw new DomainError("SHIFT_AMBIGUOUS", "Há mais de um turno vigente para o horário.", 409);
     const fallback = shifts[0] ? undefined : (await this.measured("shift_fallback", () => this.sql<{ versionId: number | null; rangeId: null }[]>`
       select v.id as "versionId", null::integer as "rangeId" from sectors s
@@ -129,12 +138,12 @@ export class PostgresSubmissionRepository implements SubmissionRepository {
       where s.id = ${input.sectorId} and s.deleted_at is null limit 1`))[0];
     if (!shifts[0] && !fallback) throw new DomainError("SECTOR_NOT_FOUND", "Setor inexistente ou inativo.", 404);
     const shift = shifts[0] ?? fallback!;
-    await this.measured("sector_lock_wait", () => this.sql`select pg_advisory_xact_lock(912010, ${input.sectorId})`);
     const { formVersionId, questions } = await this.measured("published_form_lookup", () => this.currentForm(input.sectorId));
     if (expectedFormVersionId !== undefined && formVersionId !== expectedFormVersionId)
       throw new DomainError("FORM_VERSION_CHANGED", "O formulário vigente foi alterado. Recarregue a pesquisa.", 409);
     const createdAt = input.confirmedAt?.() ?? input.now;
     const expiresAt = new Date(createdAt.getTime() + SUBMISSION_INITIAL_MS).toISOString();
+    await this.measured("sector_lock_wait", () => this.sql`select pg_advisory_xact_lock(912010, ${input.sectorId})`);
     const rows = await this.measured("session_insert", () => this.sql<{ id: string }[]>`
       insert into submission_sessions(id, sector_id, form_version_id, shift_sheet_version_id, shift_range_id,
         started_at, last_activity_at, expires_at, status, capability_hash)
