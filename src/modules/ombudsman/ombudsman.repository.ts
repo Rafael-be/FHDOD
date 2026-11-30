@@ -22,6 +22,30 @@ export function canTransitionTicket(from: string, to: TicketStatus, hasPhone: bo
 
 export class OmbudsmanRepository {
   constructor(private readonly sql: postgres.Sql) {}
+  async notificationState(userId: number) {
+    await this.sql`insert into ombudsman_notification_state(user_id) values (${userId}) on conflict do nothing`;
+    const [row] = await this.sql<{ unseenCount: number; toastsEnabled: boolean }[]>`
+      select unseen_count as "unseenCount",toasts_enabled as "toastsEnabled"
+      from ombudsman_notification_state where user_id=${userId}`;
+    return row!;
+  }
+  async markNotificationsSeen(userId: number) {
+    await this.notificationState(userId);
+    const [row] = await this.sql<{ unseenCount: number; toastsEnabled: boolean }[]>`
+      update ombudsman_notification_state set unseen_count=0,updated_at=now() where user_id=${userId}
+      returning unseen_count as "unseenCount",toasts_enabled as "toastsEnabled"`;
+    return row!;
+  }
+  async setToastsEnabled(userId: number, enabled: boolean) {
+    await this.notificationState(userId);
+    const [row] = await this.sql<{ unseenCount: number; toastsEnabled: boolean }[]>`
+      update ombudsman_notification_state set toasts_enabled=${enabled},updated_at=now() where user_id=${userId}
+      returning unseen_count as "unseenCount",toasts_enabled as "toastsEnabled"`;
+    return row!;
+  }
+  async onChanged(callback: (value: string) => void) {
+    return this.sql.listen("fhdod_ombudsman_changed", callback);
+  }
   async create(input: TicketInput, now: Date): Promise<{ id: number; status: TicketStatus }> {
     return this.sql.begin(async (tx) => {
       const sector = await tx`select id from sectors where id=${input.sectorId} and deleted_at is null`;
@@ -46,6 +70,7 @@ export class OmbudsmanRepository {
         insert into ombudsman_tickets (sector_id,shift_sheet_version_id,shift_range_id,occurred_at,ticket_type,body,phone_normalized,accepted_policy_version_id,policy_accepted_at,created_at,updated_at)
         values (${input.sectorId},${version},${matches[0]?.id ?? null},${now.toISOString()},${input.ticketType},${input.body},${input.phone ?? null},${policy[0].id},${now.toISOString()},${now.toISOString()},${now.toISOString()})
         returning id,status`;
+      await tx`select pg_notify('fhdod_analytics_changed', ${input.sectorId}::text)`;
       return rows[0]!;
     }) as Promise<{ id: number; status: TicketStatus }>;
   }
@@ -64,6 +89,7 @@ export class OmbudsmanRepository {
       if (previous.status===status) throw new DomainError("STATUS_UNCHANGED","A manifestação já possui esse status.",409);
       if (!canTransitionTicket(previous.status,status,Boolean(previous.phone))) throw new DomainError("INVALID_TICKET_STATUS_TRANSITION","Transição de status inválida para esta manifestação.",409);
       const updated=(await tx`update ombudsman_tickets set status=${status},updated_at=now() where id=${id} returning id,status,updated_at as "updatedAt"`)[0];
+      await tx`select pg_notify('fhdod_analytics_changed', (select sector_id::text from ombudsman_tickets where id=${id}))`;
       await tx`insert into audit_logs(actor_user_id,action,entity_type,entity_id,old_values,new_values,created_at) values (${actorId},'ombudsman.status_updated','ombudsman_ticket',${id},${JSON.stringify({status:previous.status})},${JSON.stringify({status})},now())`;
       return updated;
     });

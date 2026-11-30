@@ -29,6 +29,7 @@ export interface GlobalQuestionMetric extends Satisfaction {
 
 export interface SectorHeatmapMetric {
   sectorId: number; satisfactionMean: number | null; npsMean: number | null;
+  npsScore: number | null;
   positivePercentage: number | null; completionRate: number | null;
   responses: number; npsResponses: number; started: number; completed: number;
 }
@@ -43,6 +44,7 @@ export interface CriticalQuestionMetric {
 }
 
 export interface Dashboard {
+  satisfaction: { responses: number; mean: number | null; positivePercentage: number | null };
   sessions: {
     started: number;
     complete: number;

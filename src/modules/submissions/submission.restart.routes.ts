@@ -5,6 +5,7 @@ import type { SecurityRateLimiter } from "../../security/rate-limiter.js";
 import { z } from "zod";
 
 const sessionId = z.string().uuid();
+const reachedQuestion = z.strictObject({ questionId: z.number().int().positive(), questionVersionId: z.number().int().positive() }).optional();
 
 export function submissionRestartRoutes(service: SubmissionService, limiter?: SecurityRateLimiter, limit = 180): Router {
   const router = Router();
@@ -21,7 +22,7 @@ export function submissionRestartRoutes(service: SubmissionService, limiter?: Se
       const token = request.get("x-session-capability");
       if (!token) { response.status(403).json({ error: { code: "SUBMISSION_CAPABILITY_INVALID", message: "Capability de sessão ausente." } }); return; }
       const id = sessionId.parse(request.params.sessionId);
-      response.json({ data: action === "refresh" ? await service.refresh(id, token) : await service.close(id, token) });
+      response.json({ data: action === "refresh" ? await service.refresh(id, token) : await service.close(id, token, reachedQuestion.parse(request.body)) });
     } catch (error) { next(error); }
   });
   return router;

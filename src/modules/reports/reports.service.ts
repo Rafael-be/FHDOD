@@ -41,7 +41,7 @@ export class ReportsService {
     if (input.type==="ombudsman") {
       const [tickets, names] = await Promise.all([
         this.reports.ombudsman(filter),
-        this.analytics.heatmap(actor, filter).then(async (sectors) => {
+        this.analytics.heatmap(actor, filter, true).then(async (sectors) => {
           const rows = await this.reports.sectorNames(sectors.map((row) => row.sectorId));
           return new Map(rows.map((row) => [row.id, row.name]));
         }),
@@ -59,8 +59,8 @@ export class ReportsService {
     }
 
     const [sectors, dashboard, scope] = await Promise.all([
-      this.analytics.heatmap(actor, filter),
-      this.analytics.dashboard(actor, filter),
+      this.analytics.heatmap(actor, filter, true),
+      this.analytics.dashboard(actor, filter, true),
       actor.role === "superuser" ? Promise.resolve(null) : this.analyticsRepository.sectorIds(actor.userId),
     ]);
     const names = await this.reports.sectorNames(sectors.map((row) => row.sectorId));
@@ -98,7 +98,7 @@ export class ReportsService {
       for (const shift of dashboard.shifts) shiftCounts.set(shift.name, (shiftCounts.get(shift.name) ?? 0) + shift.completed);
       tables.shifts = [...shiftCounts].map(([name, completedCount]) => ({ name, completed: completedCount }));
       if (dashboard.unclassifiedCompleted) tables.shifts.push({ name: "Não classificado", completed: dashboard.unclassifiedCompleted });
-      extras.push(this.analytics.criticalQuestions(actor, filter, 5).then((critical) => {
+      extras.push(this.analytics.criticalQuestions(actor, filter, 5, true).then((critical) => {
         tables.critical = critical.items.map((item) => ({ ...item }));
       }));
       if (actor.role === "superuser") {

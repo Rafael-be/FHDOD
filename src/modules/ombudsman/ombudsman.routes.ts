@@ -19,6 +19,45 @@ export function ombudsmanRoutes(service:OmbudsmanService,auth:AuthService,limite
   admin.get("/tickets",async(req,res,next)=>{try{res.json({data:await service.list(req.identity!,filters.parse(req.query))});}catch(error){next(error);}});
   admin.get("/tickets/:id",async(req,res,next)=>{try{res.json({data:await service.get(req.identity!,id.parse(req.params.id))});}catch(error){next(error);}});
   admin.patch("/tickets/:id/status",csrfProtection(auth),async(req,res,next)=>{try{const body=z.strictObject({status:z.enum(ticketStatuses)}).parse(req.body);res.json({data:await service.updateStatus(req.identity!,id.parse(req.params.id),body.status)});}catch(error){next(error);}});
+  admin.get("/notifications", async (req, res, next) => {
+    try { res.set("Cache-Control", "no-store").json({ data: await service.notifications(req.identity!) }); }
+    catch (error) { next(error); }
+  });
+  admin.post("/notifications/seen", csrfProtection(auth), async (req, res, next) => {
+    try { res.json({ data: await service.markNotificationsSeen(req.identity!) }); }
+    catch (error) { next(error); }
+  });
+  admin.put("/notifications/preferences", csrfProtection(auth), async (req, res, next) => {
+    try {
+      const body = z.strictObject({ toastsEnabled: z.boolean() }).parse(req.body);
+      res.json({ data: await service.setToastsEnabled(req.identity!, body.toastsEnabled) });
+    } catch (error) { next(error); }
+  });
+  admin.get("/notifications/events", async (req, res, next) => {
+    let cleanup: (() => void) | undefined;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    try {
+      const actor = req.identity!;
+      const state = await service.notifications(actor);
+      res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
+      res.flushHeaders();
+      res.on("close", () => { cleanup?.(); if (heartbeat) clearInterval(heartbeat); });
+      res.write(`event: notification\ndata: ${JSON.stringify({ type: "ombudsman.recovery", count: state.unseenCount,
+        grouped: false, recovery: true, toastsEnabled: state.toastsEnabled })}\n\n`);
+      cleanup = await service.subscribe(actor, change => {
+        void service.notifications(actor).then(latest => {
+          res.write(`event: notification\ndata: ${JSON.stringify({ ...change, grouped: change.count > 1,
+            recovery: false, unseenCount: latest.unseenCount, toastsEnabled: latest.toastsEnabled })}\n\n`);
+        }).catch(() => res.write("event: refresh-error\ndata: {}\n\n"));
+      });
+      if (res.destroyed) { cleanup(); return; }
+      heartbeat = setInterval(() => res.write(": keepalive\n\n"), 25_000);
+    } catch (error) {
+      cleanup?.();
+      if (heartbeat) clearInterval(heartbeat);
+      next(error);
+    }
+  });
   router.use("/ombudsman",admin);
   return router;
 }

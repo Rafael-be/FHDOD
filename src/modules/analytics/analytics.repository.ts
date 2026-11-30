@@ -6,9 +6,25 @@ export type { AnalyticsFilter } from "./analytics.types.js";
 
 export class AnalyticsRepository {
   constructor(private readonly sql: postgres.Sql) {}
+  async onChanged(callback: () => void): Promise<void> {
+    await this.sql.listen("fhdod_analytics_changed", callback);
+  }
   async sectorIds(userId: number): Promise<number[]> {
     const rows = await this.sql<{ id: number }[]>`select sector_id as id from user_sector_assignments where user_id=${userId} and unassigned_at is null`;
     return rows.map(row => row.id);
+  }
+  async dropouts(filter: AnalyticsFilter, allowed: number[] | null) {
+    const scope = this.sectorScope(filter, allowed);
+    return this.sql<{ sectorId: number; questionId: number; questionVersionId: number; count: number }[]>`
+      select sector_id as "sectorId", last_reached_question_id as "questionId",
+        last_reached_question_version_id as "questionVersionId", count(*)::int as count
+      from submission_sessions s where s.status='incomplete' and s.end_reason in ('closed','timeout','restart')
+        and s.last_reached_question_id is not null
+        and s.ended_at>=${filter.from}::timestamptz and s.ended_at<${filter.to}::timestamptz
+        and (${filter.sectorId ?? null}::int is null or s.sector_id=${filter.sectorId ?? null})
+        and (${scope === null} or s.sector_id=any(${scope ?? []}::int[]))
+      group by sector_id,last_reached_question_id,last_reached_question_version_id
+      order by sector_id,last_reached_question_id,last_reached_question_version_id`;
   }
   async heatmap(filter: AnalyticsFilter, allowed: number[] | null): Promise<SectorHeatmapMetric[]> {
     const scope = this.sectorScope(filter, allowed);
@@ -20,13 +36,16 @@ export class AnalyticsRepository {
         select sector_id,
           avg(score) filter(where status='answered' and not is_nps)::float8 as "satisfactionMean",
           avg(score) filter(where status='answered' and is_nps)::float8 as "npsMean",
+          (100.0*(count(*) filter(where status='answered' and is_nps and score>=9)
+            -count(*) filter(where status='answered' and is_nps and score<=6))
+            /nullif(count(*) filter(where status='answered' and is_nps),0))::float8 as "npsScore",
           (100.0*count(*) filter(where status='answered' and not is_nps and score>=4)/
             nullif(count(*) filter(where status='answered' and not is_nps),0))::float8 as "positivePercentage",
           count(*) filter(where status='answered' and not is_nps)::int as responses,
           count(*) filter(where status='answered' and is_nps)::int as "npsResponses"
         from answers group by sector_id
       )
-      select s.id as "sectorId", a."satisfactionMean", a."npsMean", a."positivePercentage",
+      select s.id as "sectorId", a."satisfactionMean", a."npsMean", a."npsScore", a."positivePercentage",
         (100.0*t.completed/nullif(t.started,0))::float8 as "completionRate",
         coalesce(a.responses,0)::int as responses,coalesce(a."npsResponses",0)::int as "npsResponses",
         coalesce(t.started,0)::int as started,coalesce(t.completed,0)::int as completed
@@ -203,6 +222,10 @@ export class AnalyticsRepository {
           and (${filter.shiftRangeId ?? null}::int is null or r.id=${filter.shiftRangeId ?? null})
           and (${filter.shiftName ?? null}::text is null or lower(btrim(r.shift_name))=lower(btrim(${filter.shiftName ?? null})))
       ) select jsonb_build_object(
+        'satisfaction',(select jsonb_build_object('responses',count(*) filter(where status='answered' and not is_nps),
+          'mean',avg(score) filter(where status='answered' and not is_nps),
+          'positivePercentage',100.0*count(*) filter(where status='answered' and not is_nps and score>=4)
+            /nullif(count(*) filter(where status='answered' and not is_nps),0)) from answers),
         'shifts',coalesce((select jsonb_agg(x order by id) from (
           select *,100.0*completed/nullif(sum(completed) over (),0) as percentage from shift_rows) x),'[]'::jsonb),
         'unclassifiedCompleted',coalesce((select completed from shift_counts where shift_range_id is null),0),

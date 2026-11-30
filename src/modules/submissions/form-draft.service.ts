@@ -189,6 +189,7 @@ export class FormDraftService {
 
   async publish(actor: AuthIdentity, sectorId: number, expectedRevision: number) {
     const result = await this.transaction(async (sql) => {
+      await sql`select pg_advisory_xact_lock(912099)`;
       await this.authorize(sql, actor, sectorId);
       await sql`select pg_advisory_xact_lock(912010, ${sectorId})`;
       await sql`select pg_advisory_xact_lock(912011, ${sectorId})`;
@@ -207,6 +208,7 @@ export class FormDraftService {
       const ids = items.filter((item) => item.questionId !== null).map((item) => item.questionId!).sort((a, b) => a - b);
       for (const questionId of ids) await sql`select id from questions where id=${questionId} for update`;
       const resolved: PublishedQuestion[] = [];
+      const sharedChanges: { questionId: number; versionId: number; text: string; sectors: number[] }[] = [];
       for (const item of items) {
         let questionId = item.questionId;
         let questionVersionId = item.sourceQuestionVersionId;
@@ -226,11 +228,21 @@ export class FormDraftService {
           if (item.text !== context.sourceText && !permission.canEditContent)
             throw new DomainError("DRAFT_CONTENT_FORBIDDEN", "Permissão de edição revogada.", 403);
           if (item.text !== context.sourceText) {
+            if (!context.sourceCurrent && (context.scope === "all_sectors" || context.affectedSectorIds.length > 1))
+              throw new DomainError("DRAFT_CONFLICT", "Pergunta compartilhada mudou desde a criação do rascunho.", 409);
             const [next] = await sql<{ number: number }[]>`select coalesce(max(version_number),0)+1 as number from question_versions where question_id=${questionId}`;
             await sql`update question_versions set is_current=false where question_id=${questionId} and is_current=true`;
             const [version] = await sql<{ id: number }[]>`insert into question_versions(question_id,version_number,text,is_current,created_by_user_id)
               values (${questionId},${next!.number},${item.text},true,${actor.userId}) returning id`;
             questionVersionId = version!.id;
+            if (context.scope === "all_sectors" || context.affectedSectorIds.length > 1)
+              sharedChanges.push({ questionId, versionId: questionVersionId, text: item.text, sectors: context.affectedSectorIds });
+          } else if (!context.sourceCurrent && (context.scope === "all_sectors" || context.affectedSectorIds.length > 1)) {
+            const [latest] = await sql<{ id: number; text: string }[]>`select id,text from question_versions
+              where question_id=${questionId} and is_current=true`;
+            if (!latest) throw new DomainError("DRAFT_CONFLICT", "Versão vigente da pergunta indisponível.", 409);
+            questionVersionId = latest.id;
+            item.text = latest.text;
           }
         }
         resolved.push({ questionId: questionId!, questionVersionId: questionVersionId!, text: item.text,
@@ -250,6 +262,39 @@ export class FormDraftService {
       await sql`insert into sector_current_forms(sector_id,form_version_id,revision) values (${sectorId},${created!.id},1)
         on conflict (sector_id) do update set form_version_id=excluded.form_version_id,revision=sector_current_forms.revision+1`;
       await sql`delete from submission_form_drafts where id=${draft.id}`;
+      await sql`select pg_notify('fhdod_analytics_changed', ${sectorId}::text)`;
+      for (const change of sharedChanges) {
+        for (const affectedSectorId of change.sectors.filter(id => id !== sectorId).sort((a, b) => a - b)) {
+          const [target] = await sql<{ formVersionId: number; versionNumber: number }[]>`
+            select f.id as "formVersionId",f.version_number as "versionNumber"
+            from sector_current_forms c join submission_form_versions f on f.id=c.form_version_id
+            where c.sector_id=${affectedSectorId}`;
+          if (!target) continue;
+          const oldItems = await this.baseItems(sql, affectedSectorId, target.formVersionId);
+          if (!oldItems.some(item => item.questionId === change.questionId)) continue;
+          const nextItems = oldItems.map(item => item.questionId === change.questionId
+            ? { ...item, sourceQuestionVersionId: change.versionId, text: change.text } : item);
+          const fingerprint = createHash("sha256").update(JSON.stringify(nextItems)).digest("hex");
+          const [latestForm] = await sql<{ number: number }[]>`select coalesce(max(version_number),0)+1 as number
+            from submission_form_versions where sector_id=${affectedSectorId}`;
+          const [nextForm] = await sql<{ id: number }[]>`insert into submission_form_versions(sector_id,version_number,fingerprint,published_at)
+            values (${affectedSectorId},${latestForm!.number},${fingerprint},now()) returning id`;
+          for (const item of nextItems) await sql`insert into submission_form_questions
+            (form_version_id,question_id,question_version_id,position,question_kind,is_nps,text)
+            values (${nextForm!.id},${item.questionId},${item.sourceQuestionVersionId},${item.position},${item.questionKind},${item.isNps},${item.text})`;
+          await sql`update sector_current_forms set form_version_id=${nextForm!.id},revision=revision+1
+            where sector_id=${affectedSectorId}`;
+          await sql`select pg_notify('fhdod_analytics_changed', ${affectedSectorId}::text)`;
+          await sql`update submission_form_drafts set base_form_version_id=${nextForm!.id}
+            where sector_id=${affectedSectorId} and base_form_version_id=${target.formVersionId}`;
+          await sql`update submission_form_draft_questions d set source_question_version_id=${change.versionId},text=${change.text}
+            from submission_form_drafts draft join question_versions previous
+              on previous.question_id=${change.questionId}
+            where d.draft_id=draft.id and draft.sector_id=${affectedSectorId}
+              and d.question_id=${change.questionId} and previous.id=d.source_question_version_id
+              and d.text=previous.text`;
+        }
+      }
       return { published: true, formVersionId: created!.id, versionNumber: created!.versionNumber, items: resolved };
     });
     try { if (result.formVersionId !== null) publishedFormCache.put(result.formVersionId, result.items); } catch { /* commit remains valid */ }

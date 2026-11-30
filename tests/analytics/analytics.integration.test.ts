@@ -123,6 +123,7 @@ integration("analytics on disposable PostgreSQL", () => {
           distribution:[{score:2,responses:18,percentage:expect.closeTo(1800/19)},{score:5,responses:1,percentage:expect.closeTo(100/19)}],
         });
         const pooled = await repo.dashboard(multiple, null);
+        expect(pooled.satisfaction).toMatchObject({ responses: 19, mean: expect.closeTo(41 / 19) });
         expect(await repo.heatmap(multiple,null)).toEqual(expect.arrayContaining([
           expect.objectContaining({sectorId:sector!.id,satisfactionMean:5,responses:1,started:2,completed:0}),
           expect.objectContaining({sectorId:other!.id,satisfactionMean:2,npsMean:0,positivePercentage:0,responses:18,npsResponses:18,started:19,completed:18}),

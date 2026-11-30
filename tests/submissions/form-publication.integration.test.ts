@@ -1,4 +1,5 @@
 import { createFormFixture } from "../helpers/form-fixture.js";
+import { publishEffectiveForm } from "../helpers/publish-form.js";
 import postgres from "postgres";
 import type { AuthIdentity } from "../../src/modules/auth/auth.service.js";
 import { FormDraftService } from "../../src/modules/submissions/form-draft.service.js";
@@ -16,6 +17,72 @@ integration("manual form publication on disposable PostgreSQL", () => {
   beforeAll(async()=>{fixture=await createFormFixture(url!,runtimeUrl!);});
   afterAll(async()=>{await fixture?.cleanup();});
 
+  it("synchronizes a global question across published sectors and rebases an existing local draft", async () => {
+    await assertDisposableTestDatabase(url!, runtimeUrl!);
+    const sharedFixture = await createFormFixture(url!, runtimeUrl!);
+    const sql = postgres(url!, { max: 2, prepare: false });
+    const service = new FormDraftService(sql);
+    const admin: AuthIdentity = { userId: sharedFixture.adminId, sessionId: "test", role: "superuser", mustChangePassword: false };
+    try {
+      const own = await service.get(admin, sharedFixture.sectorId);
+      const other = await service.get(admin, sharedFixture.otherSectorId);
+      const previousVersion = own.items.find(item => item.questionId === sharedFixture.globalQuestionId)!.sourceQuestionVersionId;
+      const localDraft = other.items.map(item => item.questionId === sharedFixture.foreignQuestionId
+        ? { ...item, text: "Rascunho local preservado" } : item);
+      await service.save(admin, sharedFixture.otherSectorId, 0, localDraft);
+      const changed = own.items.map(item => item.questionId === sharedFixture.globalQuestionId
+        ? { ...item, text: "Pergunta global sincronizada" } : item);
+      await service.save(admin, sharedFixture.sectorId, 0, changed);
+      await service.publish(admin, sharedFixture.sectorId, 1);
+      const updated = await service.get(admin, sharedFixture.otherSectorId);
+      expect(updated.publishedVersionId).not.toBe(other.publishedVersionId);
+      const shared = updated.items.find(item => item.questionId === sharedFixture.globalQuestionId)!;
+      expect(shared.sourceQuestionVersionId).not.toBe(previousVersion);
+      expect(shared.text).toBe("Pergunta global sincronizada");
+      expect(updated.items.find(item => item.questionId === sharedFixture.foreignQuestionId)?.text).toBe("Rascunho local preservado");
+      await service.publish(admin, sharedFixture.otherSectorId, updated.revision);
+      expect((await service.get(admin, sharedFixture.otherSectorId)).items.find(item => item.questionId === sharedFixture.globalQuestionId)?.text)
+        .toBe("Pergunta global sincronizada");
+      const [historical] = await sql<{ text: string }[]>`select text from question_versions where id=${previousVersion}`;
+      expect(historical!.text).not.toBe("Pergunta global sincronizada");
+    } finally { await sql.end({ timeout: 5 }); await sharedFixture.cleanup(); }
+  });
+
+  it("synchronizes a global NPS version without rewriting historical published forms", async () => {
+    await assertDisposableTestDatabase(url!, runtimeUrl!);
+    const npsFixture = await createFormFixture(url!, runtimeUrl!);
+    const connection = postgres(url!, { max: 1 });
+    const rollback = new Error("rollback global NPS fixture");
+    try {
+      await expect(connection.begin(async transaction => {
+        const sql = transaction as unknown as postgres.Sql;
+        const [question] = await sql<{ id: number }[]>`insert into questions
+          (question_kind,scope,is_nps,display_order,created_by_user_id)
+          values ('standard','all_sectors',true,2147483647,${npsFixture.adminId}) returning id`;
+        await sql`insert into question_versions(question_id,version_number,text,is_current,created_by_user_id)
+          values (${question!.id},1,'NPS global original',true,${npsFixture.adminId})`;
+        await sql`update sector_nps_assignments set ended_at=now()
+          where sector_id=any(${[npsFixture.sectorId,npsFixture.otherSectorId]}::int[]) and ended_at is null`;
+        const old = await publishEffectiveForm(sql, npsFixture.otherSectorId, npsFixture.adminId);
+        await publishEffectiveForm(sql, npsFixture.sectorId, npsFixture.adminId);
+        const service = new FormDraftService(sql);
+        const actor: AuthIdentity = { userId: npsFixture.adminId, sessionId: "test", role: "superuser", mustChangePassword: false };
+        const before = await service.get(actor, npsFixture.sectorId);
+        const edited = before.items.map(item => item.questionId === question!.id
+          ? { ...item, text: "NPS global atualizado" } : item);
+        await service.save(actor, npsFixture.sectorId, 0, edited);
+        await service.publish(actor, npsFixture.sectorId, 1);
+        const after = await service.get(actor, npsFixture.otherSectorId);
+        expect(after.publishedVersionId).not.toBe(old);
+        expect(after.items.find(item => item.questionId === question!.id)?.text).toBe("NPS global atualizado");
+        const [historical] = await sql<{ text: string }[]>`select text from submission_form_questions
+          where form_version_id=${old} and question_id=${question!.id}`;
+        expect(historical!.text).toBe("NPS global original");
+        throw rollback;
+      })).rejects.toBe(rollback);
+    } finally { await connection.end({ timeout: 5 }); await npsFixture.cleanup(); }
+  });
+
   it("rejects missing and incomplete drafts without moving the current pointer", async () => {
     await assertDisposableTestDatabase(url!, runtimeUrl!);
     const sql = postgres(url!, { max: 2, prepare: false });
@@ -25,7 +92,7 @@ integration("manual form publication on disposable PostgreSQL", () => {
       if (prior.draftStatus === "drafting") await service.discard(manager(), fixture.sectorId, prior.revision);
       const initial = await service.get(manager(), fixture.sectorId);
       const [ledger] = await sql<{ count: number }[]>`select count(*)::int count from drizzle.__drizzle_migrations`;
-      expect(ledger.count).toBe(23);
+      expect(ledger.count).toBe(26);
       await expect(service.publish(manager(), fixture.sectorId, 0)).rejects.toMatchObject({ code: "DRAFT_CONFLICT" });
       const incomplete = initial.items.filter((item) => !item.isNps);
       await expect(service.save(manager(), fixture.sectorId, 0, incomplete)).resolves.toMatchObject({ revision: 1 });
