@@ -83,6 +83,47 @@ integration("manual form publication on disposable PostgreSQL", () => {
     } finally { await connection.end({ timeout: 5 }); await npsFixture.cleanup(); }
   });
 
+  it("updates a selected shared question only in its linked sectors", async () => {
+    await assertDisposableTestDatabase(url!, runtimeUrl!);
+    const linked = await createFormFixture(url!, runtimeUrl!);
+    const unlinked = await createFormFixture(url!, runtimeUrl!);
+    const connection = postgres(url!, { max: 1 });
+    const rollback = new Error("rollback selected question fixture");
+    try {
+      await expect(connection.begin(async transaction => {
+        const sql = transaction as unknown as postgres.Sql;
+        const [question] = await sql<{ id: number }[]>`insert into questions
+          (question_kind,scope,is_nps,display_order,created_by_user_id)
+          values ('standard','selected_sectors',false,50,${linked.adminId}) returning id`;
+        await sql`insert into question_versions(question_id,version_number,text,is_current,created_by_user_id)
+          values (${question!.id},1,'Compartilhada original',true,${linked.adminId})`;
+        for (const sectorId of [linked.sectorId, linked.otherSectorId])
+          await sql`insert into question_sector_assignments(question_id,sector_id,assignment_source,display_order,assigned_by_user_id)
+            values (${question!.id},${sectorId},'selected',50,${linked.adminId})`;
+        await publishEffectiveForm(sql, linked.sectorId, linked.adminId);
+        await publishEffectiveForm(sql, linked.otherSectorId, linked.adminId);
+        const [untouched] = await sql<{ id: number }[]>`select form_version_id as id from sector_current_forms
+          where sector_id=${unlinked.sectorId}`;
+        const service = new FormDraftService(sql);
+        const actor: AuthIdentity = { userId: linked.adminId, sessionId: "test", role: "superuser", mustChangePassword: false };
+        const initial = await service.get(actor, linked.sectorId);
+        await service.save(actor, linked.sectorId, 0, initial.items.map(item => item.questionId === question!.id
+          ? { ...item, text: "Compartilhada atualizada" } : item));
+        await service.publish(actor, linked.sectorId, 1);
+        expect((await service.get(actor, linked.otherSectorId)).items.find(item => item.questionId === question!.id)?.text)
+          .toBe("Compartilhada atualizada");
+        const [unchanged] = await sql<{ id: number }[]>`select form_version_id as id from sector_current_forms
+          where sector_id=${unlinked.sectorId}`;
+        expect(unchanged!.id).toBe(untouched!.id);
+        throw rollback;
+      })).rejects.toBe(rollback);
+    } finally {
+      await connection.end({ timeout: 5 });
+      await linked.cleanup();
+      await unlinked.cleanup();
+    }
+  });
+
   it("rejects missing and incomplete drafts without moving the current pointer", async () => {
     await assertDisposableTestDatabase(url!, runtimeUrl!);
     const sql = postgres(url!, { max: 2, prepare: false });
