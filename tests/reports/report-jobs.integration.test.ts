@@ -74,6 +74,94 @@ integration("persistent report jobs on a disposable local PostgreSQL", () => {
     await expect(jobs.download(actor, created.jobId)).rejects.toMatchObject({ code: "REPORT_FORMAT_INVALID" });
   });
 
+  test("claims a queued job once across connections and skips its locked row", async () => {
+    const otherSql = postgres(adminUrl!, { max: 1, prepare: false });
+    try {
+      await otherSql.unsafe(`set search_path to ${schema},public`);
+      const other = new ReportJobs(otherSql, service);
+      const created = await jobs.create(actor, { type: "general", format: "json", from, to: "2050-01-04T00:00:00.000Z" });
+      const [first, second] = await Promise.all([jobs.claim(), other.claim()]);
+      expect([first?.id, second?.id].filter(Boolean)).toEqual([created.jobId]);
+      expect(await other.claim()).toBeNull();
+      const [row] = await sql`select status,attempts from report_jobs where id=${created.jobId}`;
+      expect(row).toMatchObject({ status: "processing", attempts: 1 });
+      await sql`update report_jobs set expires_at=now()-interval '1 second' where id=${created.jobId}`;
+      await jobs.sweep();
+    } finally { await otherSql.end({ timeout: 5 }); }
+  });
+
+  test("recovers an interrupted worker without allowing its late result to overwrite the winner", async () => {
+    const otherSql = postgres(adminUrl!, { max: 1, prepare: false });
+    try {
+      await otherSql.unsafe(`set search_path to ${schema},public`);
+      let start!: () => void;
+      let release!: () => void;
+      const started = new Promise<void>(resolve => { start = resolve; });
+      const blocked = new Promise<void>(resolve => { release = resolve; });
+      const slow = new ReportJobs(sql, service, async () => {
+        start(); await blocked;
+        return Buffer.from(JSON.stringify({ ...model, generatedAt: "slow" }));
+      });
+      const recovered = new ReportJobs(otherSql, service, async () =>
+        Buffer.from(JSON.stringify({ ...model, generatedAt: "recovered" })));
+      const created = await jobs.create(actor, { type: "sector", sectorId: 1, format: "json", from,
+        to: "2050-01-05T00:00:00.000Z" });
+      const first = slow.processOne();
+      await started;
+      expect(await recovered.processOne()).toBe(false);
+      await sql`update report_jobs set lease_until=now()-interval '1 second' where id=${created.jobId}`;
+      expect(await recovered.processOne()).toBe(true);
+      release();
+      expect(await first).toBe(true);
+      expect(await jobs.status(actor, created.jobId)).toMatchObject({ status: "completed", attempts: 2 });
+      expect((await jobs.result(actor, created.jobId)).generatedAt).toBe("recovered");
+      const [row] = await sql`select content_length,octet_length(content) actual_length from report_jobs where id=${created.jobId}`;
+      expect(row.content_length).toBe(row.actual_length);
+    } finally { await otherSql.end({ timeout: 5 }); }
+  });
+
+  test("retains valid and failed jobs, clears expired bytes, then removes old metadata after restart", async () => {
+    const valid = await jobs.create(actor, { type: "general", format: "json", from, to: "2050-01-06T00:00:00.000Z" });
+    await jobs.processOne();
+    const expiring = await jobs.create(actor, { type: "general", format: "json", from, to: "2050-01-07T00:00:00.000Z" });
+    await jobs.processOne();
+    const old = await jobs.create(actor, { type: "general", format: "json", from, to: "2050-01-08T00:00:00.000Z" });
+    await jobs.processOne();
+    const failed = await jobs.create(actor, { type: "general", format: "json", from, to: "2050-01-09T00:00:00.000Z" });
+    await sql`update report_jobs set status='failed',error_message='Synthetic failure' where id=${failed.jobId}`;
+    await sql`update report_jobs set expires_at=now()-interval '1 second' where id=${expiring.jobId}`;
+    await sql`update report_jobs set expires_at=now()-interval '25 hours' where id=${old.jobId}`;
+    const restarted = new ReportJobs(sql, service);
+    await restarted.sweep();
+    const rows = await sql`select id,status,content,content_length from report_jobs
+      where id=any(${[valid.jobId,expiring.jobId,old.jobId,failed.jobId]}::uuid[])`;
+    expect(rows.find(row => row.id === valid.jobId)).toMatchObject({ status: "completed", content_length: expect.any(Number) });
+    expect(rows.find(row => row.id === expiring.jobId)).toMatchObject({ status: "expired", content: null, content_length: null });
+    expect(rows.find(row => row.id === failed.jobId)).toMatchObject({ status: "failed", content: null });
+    expect(rows.find(row => row.id === old.jobId)).toBeUndefined();
+  });
+
+  test("does not publish bytes when a job expires during rendering", async () => {
+    let start!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>(resolve => { start = resolve; });
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const processing = new ReportJobs(sql, service, async () => {
+      start(); await blocked; return Buffer.from(JSON.stringify(model));
+    });
+    const created = await jobs.create(actor, { type: "questions", format: "json", from,
+      to: "2050-01-10T00:00:00.000Z" });
+    const active = processing.processOne();
+    await started;
+    await sql`update report_jobs set expires_at=now()-interval '1 second' where id=${created.jobId}`;
+    release();
+    await active;
+    await new ReportJobs(sql, service).sweep();
+    const [row] = await sql`select status,content from report_jobs where id=${created.jobId}`;
+    expect(row).toMatchObject({ status: "expired", content: null });
+    await expect(jobs.result(actor, created.jobId)).rejects.toMatchObject({ code: "REPORT_EXPIRED" });
+  });
+
   test("retries transient errors at most three times and reports a safe failure", async () => {
     service.preview = async () => { throw new Error("secret connection details"); };
     const created = await jobs.create(actor, { type: "questions", format: "pdf", from, to });

@@ -124,6 +124,7 @@ npm run typecheck
 npm run lint
 npm run build
 npm test
+npm run test:local
 ```
 
 Integrações PostgreSQL só executam com `POSTGRES_INTEGRATION_TESTS=true`.
@@ -131,6 +132,10 @@ O setup global então exige `LOCAL_DATABASE_URL` e `DATABASE_URL` no mesmo
 endpoint loopback, banco descartável `fhdod_test`, runtime `fhdod_api` e o
 marcador documentado em [docs/bootstrap.md](docs/bootstrap.md). Sem opt-in,
 somente testes que não dependem de PostgreSQL são executados.
+`npm run test:local` usa `.env.development.local`, confirma o marcador de
+`fhdod_test`, seleciona esse banco para o runtime da suíte e carrega os dados
+estáticos de referência ausentes em clones criados somente com o schema. O
+servidor de desenvolvimento continua apontando para `fhdod_dev`.
 
 ## Demonstração, indicadores e Postman
 

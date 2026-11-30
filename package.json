@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tests",
     "test": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --runInBand",
+    "test:local": "node scripts/test-local.mjs",
     "migrate": "tsx src/db/migrate.ts",
     "migrate:check": "tsx src/db/migration-check.ts",
     "migrate:drizzle": "drizzle-kit migrate --config drizzle.config.ts",
