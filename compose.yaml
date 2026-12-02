@@ -1,0 +1,62 @@
+services:
+  db:
+    image: postgres:17.9-bookworm
+    restart: unless-stopped
+    env_file:
+      - ${DOCKER_ENV_FILE:-.env.docker}
+    environment:
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-54329}:5432"
+    volumes:
+      - fhdod_postgres17_data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./src/db/bootstrap/FHDOD.sql:/bootstrap/FHDOD.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  migrate:
+    build:
+      context: .
+      target: development
+    profiles: ["tools"]
+    restart: "no"
+    env_file:
+      - ${DOCKER_ENV_FILE:-.env.docker}
+    environment:
+      NODE_ENV: development
+      MIGRATIONS_ALLOW_EMPTY_LEDGER: "true"
+    command: ["node", "scripts/docker-migrate.mjs"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      NODE_ENV: development
+      DATABASE_URL: postgresql://fhdod_api:${POSTGRES_API_PASSWORD}@db:5432/${POSTGRES_DB:-fhdod_dev}
+      ALLOWED_ORIGIN: ${ALLOWED_ORIGIN:-http://localhost:5173}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env.docker}
+      JWT_ISSUER: ${JWT_ISSUER:-fhdod-api}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-fhdod-web}
+      CACHE_ENABLED: ${CACHE_ENABLED:-false}
+      SECURITY_REDIS_ENABLED: ${SECURITY_REDIS_ENABLED:-false}
+      REPORT_WORKER_ENABLED: ${REPORT_WORKER_ENABLED:-false}
+    ports:
+      - "127.0.0.1:${API_PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  fhdod_postgres17_data:
+    name: fhdod_postgres17_data
