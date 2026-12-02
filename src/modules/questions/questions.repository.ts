@@ -1,5 +1,6 @@
 import type postgres from "postgres";
 import { createHash } from "node:crypto";
+import { withTransactionRetry } from "../../db/transaction-retry.js";
 
 export interface QuestionRow {
   id: number;
@@ -26,16 +27,10 @@ export class QuestionsRepository {
   constructor(private readonly sql: postgres.Sql) {}
 
   async transaction<T>(work: (repository: QuestionsRepository) => Promise<T>): Promise<T> {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        return await this.sql.begin(async (tx) => work(new QuestionsRepository(tx as unknown as postgres.Sql))) as T;
-      } catch (error) {
-        const code = (error as { code?: string }).code;
-        if ((code !== "40P01" && code !== "40001") || attempt === 2) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
-      }
-    }
-    throw new Error("Unreachable transaction retry state");
+    return withTransactionRetry<T, postgres.Sql>(
+      (callback) => this.sql.begin((tx) => callback(tx as unknown as postgres.Sql)) as Promise<T>,
+      (tx) => work(new QuestionsRepository(tx)),
+    );
   }
 
   async sectorAccess(userId: number, sectorId: number): Promise<boolean> {
@@ -219,14 +214,63 @@ export class QuestionsRepository {
     const question = rows[0]!;
     await this.sql`insert into question_versions(question_id,version_number,text,is_current,created_by_user_id) values(${question.id},1,${text},true,${actorId})`;
     // Global NPS is deliberately not materialized. Only selected-sector NPS creates overrides.
-    const targets = scope === "selected_sectors"
+    const validTargets = scope === "selected_sectors"
       ? await this.sql<{ id: number }[]>`select id from sectors where id = any(${sectorIds}) and deleted_at is null`
       : [];
-    if (scope === "selected_sectors" && targets.length !== new Set(sectorIds).size) throw new Error("Invalid NPS sector scope");
+    if (scope === "selected_sectors" && validTargets.length !== new Set(sectorIds).size) throw new Error("Invalid NPS sector scope");
+    const targets = scope === "selected_sectors"
+      ? await this.sql<{ id: number }[]>`select s.id from sectors s
+          where s.id = any(${sectorIds}) and s.deleted_at is null
+            and not exists (select 1 from sector_nps_assignments current_nps where current_nps.sector_id=s.id and current_nps.ended_at is null)`
+      : [];
     for (const target of targets) {
       await this.sql`insert into sector_nps_assignments(sector_id,question_id,assignment_source,assigned_by_user_id) values(${target.id},${question.id},'specific',${actorId})`;
     }
+    if (targets.length) await this.publishInitialNpsToCurrentForms(question.id, targets.map((target) => target.id));
     return question;
+  }
+
+  /** Publishes an initial NPS only for sectors without an effective NPS and with a valid current form. */
+  private async publishInitialNpsToCurrentForms(questionId: number, sectorIds: number[]): Promise<void> {
+    const [questionVersion] = await this.sql<{ id: number; text: string }[]>`
+      select id,text from question_versions where question_id=${questionId} and is_current=true`;
+    if (!questionVersion) return;
+    for (const sectorId of [...new Set(sectorIds)].sort((a, b) => a - b)) {
+      await this.sql`select pg_advisory_xact_lock(912010, ${sectorId})`;
+      const [current] = await this.sql<{ id: number; versionNumber: number }[]>`
+        select f.id,f.version_number as "versionNumber"
+        from sector_current_forms c join submission_form_versions f on f.id=c.form_version_id
+        where c.sector_id=${sectorId}`;
+      let currentItems: { questionId: number; questionVersionId: number; position: number; questionKind: "sector" | "standard"; isNps: boolean; text: string }[];
+      let draftId: number | null = null;
+      if (current) {
+        currentItems = await this.sql`
+          select question_id as "questionId",question_version_id as "questionVersionId",position,question_kind as "questionKind",is_nps as "isNps",text
+          from submission_form_questions where form_version_id=${current.id} order by position`;
+      } else {
+        const [draft] = await this.sql<{ id: number }[]>`select id from submission_form_drafts where sector_id=${sectorId}`;
+        if (!draft) continue;
+        draftId = draft.id;
+        currentItems = await this.sql`
+          select question_id as "questionId",source_question_version_id as "questionVersionId",position,question_kind as "questionKind",is_nps as "isNps",text
+          from submission_form_draft_questions where draft_id=${draft.id} order by position`;
+      }
+      if (currentItems.some((item) => item.isNps) || !currentItems.some((item) => item.questionKind === "standard" && !item.isNps)) continue;
+      const nextItems = [...currentItems, { questionId, questionVersionId: questionVersion.id, position: currentItems.length + 1, questionKind: "standard" as const, isNps: true, text: questionVersion.text }];
+      const fingerprint = createHash("sha256").update(JSON.stringify(nextItems)).digest("hex");
+      const [latest] = await this.sql<{ versionNumber: number }[]>`select version_number as "versionNumber" from submission_form_versions where sector_id=${sectorId} order by version_number desc limit 1`;
+      const [next] = await this.sql<{ id: number }[]>`
+        insert into submission_form_versions(sector_id,version_number,fingerprint,published_at)
+        values (${sectorId},${(latest?.versionNumber ?? 0) + 1},${fingerprint},now()) returning id`;
+      for (const item of nextItems) await this.sql`
+        insert into submission_form_questions(form_version_id,question_id,question_version_id,position,question_kind,is_nps,text)
+        values (${next!.id},${item.questionId},${item.questionVersionId},${item.position},${item.questionKind},${item.isNps},${item.text})`;
+      if (current) await this.sql`update sector_current_forms set form_version_id=${next!.id},revision=revision+1 where sector_id=${sectorId}`;
+      else await this.sql`insert into sector_current_forms(sector_id,form_version_id,revision) values (${sectorId},${next!.id},1)`;
+
+      if (draftId !== null) await this.sql`delete from submission_form_drafts where id=${draftId}`;
+      await this.sql`select pg_notify('fhdod_analytics_changed', ${sectorId}::text)`;
+    }
   }
 
   /** Serializes replacement of the singleton global NPS inside the caller's transaction. */

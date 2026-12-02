@@ -7,6 +7,7 @@ import { listEffectiveQuestions } from "../questions/effective-question-resolver
 import { AdminRepository } from "../admin/admin.repository.js";
 import { sectorStatus } from "../admin/admin.service.js";
 import { publishedFormCache, type PublishedQuestion } from "./form-cache.js";
+import { withTransactionRetry } from "../../db/transaction-retry.js";
 
 export interface DraftItem {
   questionId: number | null;
@@ -33,16 +34,10 @@ export class FormDraftService {
 
   private async transaction<T>(work: (sql: postgres.Sql) => Promise<T>): Promise<T> {
     if (typeof this.sql.begin !== "function") return work(this.sql);
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        return await this.sql.begin((tx) => work(tx as unknown as postgres.Sql)) as T;
-      } catch (error) {
-        const code = (error as { code?: string }).code;
-        if ((code !== "40P01" && code !== "40001") || attempt === 2) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
-      }
-    }
-    throw new Error("Unreachable transaction retry state");
+    return withTransactionRetry<T, postgres.Sql>(
+      (callback) => this.sql.begin((tx) => callback(tx as unknown as postgres.Sql)) as Promise<T>,
+      work,
+    );
   }
 
   private async authorize(sql: postgres.Sql, actor: AuthIdentity, sectorId: number): Promise<void> {

@@ -34,3 +34,13 @@ O histórico lista favoritas primeiro, da mais recente para a mais antiga, segui
 ## Concorrência
 
 Publicações e mutações de catálogo usam transações PostgreSQL e locks por setor. Falhas transitórias `40P01` e `40001` podem ser repetidas até três vezes; erros de validação e conflitos de domínio não sofrem retry.
+
+O retry tem três tentativas totais. Cada tentativa usa uma nova transação; o rollback do PostgreSQL elimina todas as alterações da tentativa anterior antes da repetição. O comportamento é coberto por testes de integração que injetam os dois SQLSTATEs, verificam limite, rollback e erros não transitórios.
+
+## NPS inicial sem global
+
+Quando um NPS específico é criado para setores sem NPS vigente, a associação inicial é feita somente nesses setores. Se houver um rascunho válido sem NPS, ele é publicado atomicamente com o novo NPS; um rascunho sem pergunta padrão permanece pendente e o NPS candidato fica preservado. Setores com NPS vigente não são substituídos, e setores fora do escopo não recebem associação.
+
+## Dependências de segurança
+
+As dependências efetivas de produção usam `cross-spawn@8.0.0` e `uuid@11.1.1` por override compatível para o ExcelJS 4.4.0. A validação final com `npm audit --omit=dev` não reporta vulnerabilidades.
