@@ -896,3 +896,16 @@ export const tvWallConfiguration = pgTable("tv_wall_configuration", {
   pgPolicy("fhdod_api_tv_wall_select", { for: "select", to: ["fhdod_api"], using: sql`id = 1` }),
   pgPolicy("fhdod_api_tv_wall_update", { for: "update", to: ["fhdod_api"], using: sql`id = 1`, withCheck: sql`id = 1` }),
 ]).enableRLS();
+
+export const submissionFormVersionFavorites = pgTable("submission_form_version_favorites", {
+	sectorId: integer("sector_id").notNull(),
+	formVersionId: integer("form_version_id").notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	primaryKey({ columns: [table.sectorId, table.formVersionId] }),
+	foreignKey({ columns: [table.sectorId, table.formVersionId], foreignColumns: [submissionFormVersions.sectorId, submissionFormVersions.id], name: "submission_form_version_favorites_form_sector_fk" }).onDelete("cascade"),
+	index("submission_form_version_favorites_sector_created_idx").on(table.sectorId, table.createdAt.desc()),
+	pgPolicy("fhdod_api_form_version_favorites_select", { as: "permissive", for: "select", to: ["fhdod_api"], using: sql`true` }),
+	pgPolicy("fhdod_api_form_version_favorites_insert", { as: "permissive", for: "insert", to: ["fhdod_api"], withCheck: sql`true` }),
+	pgPolicy("fhdod_api_form_version_favorites_delete", { as: "permissive", for: "delete", to: ["fhdod_api"], using: sql`true` }),
+]).enableRLS();
