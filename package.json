@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "node scripts/dev-local.mjs",
     "start": "node dist/server.js",
-    "build": "tsc -p tsconfig.json && mkdir -p dist/modules/reports/fonts && cp src/modules/reports/fonts/DejaVuSans.ttf dist/modules/reports/fonts/DejaVuSans.ttf",
+    "build": "tsc -p tsconfig.json && node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tests",
     "test": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --runInBand",
