@@ -31,9 +31,18 @@ function same(a: DraftItem[], b: DraftItem[]): boolean { return JSON.stringify(n
 export class FormDraftService {
   constructor(private readonly sql: postgres.Sql, private readonly cache?: Pick<QuestionsCache, "invalidateQuestions">) {}
 
-  private transaction<T>(work: (sql: postgres.Sql) => Promise<T>): Promise<T> {
+  private async transaction<T>(work: (sql: postgres.Sql) => Promise<T>): Promise<T> {
     if (typeof this.sql.begin !== "function") return work(this.sql);
-    return this.sql.begin((tx) => work(tx as unknown as postgres.Sql)) as Promise<T>;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await this.sql.begin((tx) => work(tx as unknown as postgres.Sql)) as T;
+      } catch (error) {
+        const code = (error as { code?: string }).code;
+        if ((code !== "40P01" && code !== "40001") || attempt === 2) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+      }
+    }
+    throw new Error("Unreachable transaction retry state");
   }
 
   private async authorize(sql: postgres.Sql, actor: AuthIdentity, sectorId: number): Promise<void> {

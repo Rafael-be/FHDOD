@@ -1,4 +1,5 @@
 import type postgres from "postgres";
+import { createHash } from "node:crypto";
 
 export interface QuestionRow {
   id: number;
@@ -17,6 +18,7 @@ export interface QuestionRow {
 export interface CatalogQuestion extends QuestionRow {
   questionVersionId: number;
   associations: Array<{ sectorId: number; source: "global" | "selected" | "specific"; active: boolean }>;
+  sectorState?: "current" | "draft" | "applicable" | null;
   total: number;
 }
 
@@ -24,7 +26,16 @@ export class QuestionsRepository {
   constructor(private readonly sql: postgres.Sql) {}
 
   async transaction<T>(work: (repository: QuestionsRepository) => Promise<T>): Promise<T> {
-    return this.sql.begin(async (tx) => work(new QuestionsRepository(tx as unknown as postgres.Sql))) as Promise<T>;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await this.sql.begin(async (tx) => work(new QuestionsRepository(tx as unknown as postgres.Sql))) as T;
+      } catch (error) {
+        const code = (error as { code?: string }).code;
+        if ((code !== "40P01" && code !== "40001") || attempt === 2) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+      }
+    }
+    throw new Error("Unreachable transaction retry state");
   }
 
   async sectorAccess(userId: number, sectorId: number): Promise<boolean> {
@@ -87,19 +98,24 @@ export class QuestionsRepository {
     const state = input.state === "active" ? this.sql`and q.deleted_at is null` : input.state === "inactive" ? this.sql`and q.deleted_at is not null` : this.sql``;
     const scope = input.scope ? this.sql`and q.scope=${input.scope}` : this.sql``;
     const sector = input.sectorId === undefined ? this.sql`` : this.sql`and (
-      (q.is_nps=true and (q.scope='all_sectors' or exists(select 1 from sector_nps_assignments n where n.question_id=q.id and n.sector_id=${input.sectorId} and n.ended_at is null)))
-      or (q.is_nps=false and exists(select 1 from question_sector_assignments a where a.question_id=q.id and a.sector_id=${input.sectorId} and a.ended_at is null))
+      (q.is_nps=true and (q.scope='all_sectors' or exists(select 1 from sector_nps_assignments n where n.question_id=q.id and n.sector_id=${input.sectorId})))
+      or (q.is_nps=false and exists(select 1 from question_sector_assignments a where a.question_id=q.id and a.sector_id=${input.sectorId}))
     )`;
+    const sectorState = input.sectorId === undefined ? this.sql`null::text` : this.sql`case
+      when exists(select 1 from sector_current_forms c join submission_form_questions fq on fq.form_version_id=c.form_version_id where c.sector_id=${input.sectorId} and fq.question_id=q.id) then 'current'
+      when exists(select 1 from submission_form_drafts d join submission_form_draft_questions dq on dq.draft_id=d.id where d.sector_id=${input.sectorId} and dq.question_id=q.id) then 'draft'
+      else 'applicable' end`;
     return this.sql<CatalogQuestion[]>`
       select q.id,q.question_kind as "questionKind",q.scope,q.sector_id as "sectorId",q.is_nps as "isNps",q.display_order as "displayOrder",q.deleted_at as "deletedAt",v.version_number as "versionNumber",v.id as "questionVersionId",v.text,
+        ${sectorState} as "sectorState",
         coalesce(assoc.items,'[]'::jsonb) as associations, count(*) over()::int as total
       from questions q join question_versions v on v.question_id=q.id and v.is_current=true
       left join lateral (
         select jsonb_agg(jsonb_build_object('sectorId',x.sector_id,'source',x.assignment_source,'active',x.ended_at is null) order by x.sector_id,x.assigned_at desc) as items
         from (
-          select sector_id,assignment_source::text as assignment_source,assigned_at,ended_at from question_sector_assignments where question_id=q.id and ended_at is null
+          select sector_id,assignment_source::text as assignment_source,assigned_at,ended_at from question_sector_assignments where question_id=q.id
           union all
-          select sector_id,assignment_source::text as assignment_source,assigned_at,ended_at from sector_nps_assignments where question_id=q.id and ended_at is null
+          select sector_id,assignment_source::text as assignment_source,assigned_at,ended_at from sector_nps_assignments where question_id=q.id
         ) x
       ) assoc on true
       where true ${type} ${state} ${scope} ${sector}
@@ -140,7 +156,59 @@ export class QuestionsRepository {
       group by s.id
       returning id`;
     if (inserted.length !== (scope === "all_sectors" ? inserted.length : new Set(sectorIds).size)) throw new Error("Invalid standard question sector scope");
+    await this.publishNewStandardToCurrentForms(question.id, scope === "all_sectors"
+      ? (await this.sql<{ id: number }[]>`select id from sectors where deleted_at is null`).map((row) => row.id)
+      : [...new Set(sectorIds)]);
     return question;
+  }
+
+  /** Adds a newly published standard question only to already valid current forms. */
+  private async publishNewStandardToCurrentForms(questionId: number, sectorIds: number[]): Promise<void> {
+    const [questionVersion] = await this.sql<{ id: number; text: string }[]>`
+      select id,text from question_versions where question_id=${questionId} and is_current=true`;
+    if (!questionVersion) return;
+    for (const sectorId of sectorIds.sort((a, b) => a - b)) {
+      await this.sql`select pg_advisory_xact_lock(912010, ${sectorId})`;
+      const [current] = await this.sql<{ id: number; versionNumber: number }[]>`
+        select f.id,f.version_number as "versionNumber"
+        from sector_current_forms c join submission_form_versions f on f.id=c.form_version_id
+        where c.sector_id=${sectorId}`;
+      if (!current) continue;
+      const existing = await this.sql`select 1 from submission_form_questions where form_version_id=${current.id} and question_id=${questionId}`;
+      if (existing.length) continue;
+      const currentItems = await this.sql<{ questionId: number; questionVersionId: number; position: number; questionKind: "sector" | "standard"; isNps: boolean; text: string }[]>`
+        select question_id as "questionId",question_version_id as "questionVersionId",position,question_kind as "questionKind",is_nps as "isNps",text
+        from submission_form_questions where form_version_id=${current.id} order by position`;
+      const npsPosition = currentItems.find((item) => item.isNps)?.position;
+      const insertedPosition = npsPosition ?? currentItems.length + 1;
+      const nextItems = currentItems.map((item) => ({ ...item, position: item.position >= insertedPosition ? item.position + 1 : item.position }));
+      nextItems.push({ questionId, questionVersionId: questionVersion.id, position: insertedPosition, questionKind: "standard", isNps: false, text: questionVersion.text });
+      nextItems.sort((a, b) => a.position - b.position);
+      const fingerprint = createHash("sha256").update(JSON.stringify(nextItems)).digest("hex");
+      const [next] = await this.sql<{ id: number }[]>`
+        insert into submission_form_versions(sector_id,version_number,fingerprint,published_at)
+        values (${sectorId},${current.versionNumber + 1},${fingerprint},now()) returning id`;
+      for (const item of nextItems) await this.sql`
+        insert into submission_form_questions(form_version_id,question_id,question_version_id,position,question_kind,is_nps,text)
+        values (${next!.id},${item.questionId},${item.questionVersionId},${item.position},${item.questionKind},${item.isNps},${item.text})`;
+      await this.sql`update sector_current_forms set form_version_id=${next!.id},revision=revision+1 where sector_id=${sectorId}`;
+
+      const [draft] = await this.sql<{ id: number }[]>`select id from submission_form_drafts where sector_id=${sectorId}`;
+      if (draft) {
+        const draftExisting = await this.sql`select 1 from submission_form_draft_questions where draft_id=${draft.id} and question_id=${questionId}`;
+        if (!draftExisting.length) {
+          const [draftNps] = await this.sql<{ position: number }[]>`select position from submission_form_draft_questions where draft_id=${draft.id} and is_nps=true order by position limit 1`;
+          const draftPosition = draftNps?.position ?? ((await this.sql<{ position: number }[]>`select coalesce(max(position),0)::int as position from submission_form_draft_questions where draft_id=${draft.id}`))[0]!.position + 1;
+          if (draftNps) await this.sql`update submission_form_draft_questions set position=position+1 where draft_id=${draft.id} and position >= ${draftPosition}`;
+          await this.sql`insert into submission_form_draft_questions(draft_id,question_id,source_question_version_id,position,question_kind,is_nps,text)
+            values (${draft.id},${questionId},${questionVersion.id},${draftPosition},'standard',false,${questionVersion.text})`;
+          await this.sql`update submission_form_drafts set base_form_version_id=${next!.id},revision=revision+1,updated_at=now() where id=${draft.id}`;
+        } else {
+          await this.sql`update submission_form_drafts set base_form_version_id=${next!.id} where id=${draft.id}`;
+        }
+      }
+      await this.sql`select pg_notify('fhdod_analytics_changed', ${sectorId}::text)`;
+    }
   }
 
   async createNps(text: string, scope: "all_sectors" | "selected_sectors", sectorIds: number[], actorId: number): Promise<QuestionRow> {

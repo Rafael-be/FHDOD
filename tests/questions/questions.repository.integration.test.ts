@@ -311,6 +311,9 @@ describeIntegration("QuestionsRepository PostgreSQL integration", () => {
         const npsRows = await repository.listCatalog({ type: "nps", state: "active", sectorId: sector!.id, limit: 25, offset: 0 });
         expect(npsRows).toEqual(expect.arrayContaining([expect.objectContaining({ id: nps.id })]));
         expect(await repository.catalogQuestion(nps.id)).toMatchObject({ id: nps.id, total: 1 });
+        await repository.endAssignments(standard.id, false);
+        const afterRemoval = await repository.listCatalog({ type: "standard", state: "active", sectorId: sector!.id, limit: 25, offset: 0 });
+        expect(afterRemoval).toEqual(expect.arrayContaining([expect.objectContaining({ id: standard.id, sectorState: "applicable", associations: [expect.objectContaining({ sectorId: sector!.id, active: false })] })]));
         throw new Error("ROLLBACK_TEST");
       })).rejects.toThrow("ROLLBACK_TEST");
     } finally {
