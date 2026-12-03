@@ -143,26 +143,21 @@ export class AnalyticsRepository {
         select count(*) as n, count(*) filter(where status='complete') as done from candidates
       ), groups as (
         select case when score>=9 then 'promoters' when score>=7 then 'passives' else 'detractors' end as category,
-          count(*) as n, count(distinct session_id) as participants
+          count(*) as n
         from answers where is_nps and status='answered' group by 1
       ), ratings as (
-        select min(participants)>=10 as visible, sum(n) as total,
+        select sum(n) as total,
           coalesce(sum(n) filter(where category='promoters'),0) as promoters,
           coalesce(sum(n) filter(where category='passives'),0) as passives,
           coalesce(sum(n) filter(where category='detractors'),0) as detractors from groups
-      ) select case when n>=10 and (done=0 or done>=10) and (n=done or n-done>=10)
-          then round(100.0*done/n)::float8 end as "completionRate",
-        case when visible then round(100.0*(promoters-detractors)/total)::float8 end as nps,
-        case when visible then jsonb_build_object('promoters',round(100.0*promoters/total),
+      ) select case when n>0 then round(100.0*done/n)::float8 end as "completionRate",
+        case when total>0 then round(100.0*(promoters-detractors)/total)::float8 end as nps,
+        case when total>0 then jsonb_build_object('promoters',round(100.0*promoters/total),
           'passives',round(100.0*passives/total),'detractors',round(100.0*detractors/total)) end as "npsGroups",
         jsonb_build_object(
-          'completionRate',case when n=0 then 'no_data'
-            when n>=10 and (done=0 or done>=10) and (n=done or n-done>=10) then 'available'
-            else 'privacy_suppressed' end,
-          'nps',case when total is null then 'no_data'
-            when visible then 'available' else 'privacy_suppressed' end,
-          'npsGroups',case when total is null then 'no_data'
-            when visible then 'available' else 'privacy_suppressed' end
+          'completionRate',case when n=0 then 'no_data' else 'available' end,
+          'nps',case when total is null then 'no_data' else 'available' end,
+          'npsGroups',case when total is null then 'no_data' else 'available' end
         ) as availability
         from completion cross join ratings`;
     return row!;

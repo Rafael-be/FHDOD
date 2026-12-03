@@ -21,8 +21,11 @@ it("reuses one aggregate for multiple viewers and refreshes after grouped databa
     await Promise.all([service.display(now), service.display(now)]);
     expect(wallMetrics).toHaveBeenCalledTimes(1);
     expect(wallMetrics).toHaveBeenCalledWith(expect.anything(), [2, 3]);
+    notify("4");
+    await jest.advanceTimersByTimeAsync(250);
+    expect(changed).not.toHaveBeenCalled();
     notify("2"); notify("2"); notify("3");
-    await jest.advanceTimersByTimeAsync(3_000);
+    await jest.advanceTimersByTimeAsync(250);
     expect(changed).toHaveBeenCalledTimes(1);
     await service.display(now);
     expect(wallMetrics).toHaveBeenCalledTimes(2);

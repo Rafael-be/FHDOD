@@ -102,8 +102,8 @@ integration("TV Wall and Analytics consistency on disposable PostgreSQL", () => 
         await sql`update submission_form_answers set score=7 where session_id=${incomplete[0]} and question_id=${nps.questionId}`;
         expect((await new TvWallService(sql, repository).display(now)).indicators).toEqual([
           { id: "completionRate", value: 50, status: "available" },
-          { id: "nps", value: null, status: "privacy_suppressed" },
-          { id: "npsGroups", value: null, status: "privacy_suppressed" },
+          { id: "nps", value: 5, status: "available" },
+          { id: "npsGroups", value: { promoters: 50, passives: 5, detractors: 45 }, status: "available" },
         ]);
         await sql`update submission_form_answers set score=0 where session_id=${incomplete[0]} and question_id=${nps.questionId}`;
 

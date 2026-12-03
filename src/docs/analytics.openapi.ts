@@ -61,7 +61,7 @@ export const analyticsPaths = {
     },
   },
   "/api/public/tv-wall": { get: {
-    summary:"Exibe somente indicadores públicos habilitados e protegidos por limiar amostral",
+    summary:"Exibe os indicadores agregados publicados na janela móvel até o instante atual",
     responses:{"200":{description:"data contém periodDays, refreshSeconds e indicators (id, value, status). status é available, no_data ou privacy_suppressed; valores indisponíveis são null. Sem credenciais."},"400":invalid,"429":{description:"TV_WALL_RATE_LIMITED"}},
   } },
 };

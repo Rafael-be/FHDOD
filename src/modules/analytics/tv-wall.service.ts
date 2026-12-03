@@ -31,13 +31,12 @@ const wallValues = z.strictObject({
   message: "Disponibilidade inconsistente dos indicadores.",
 });
 
-const hospitalDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" });
-
 export class TvWallService {
   private readonly cache = new Map<string, { until: number; values: ReturnType<AnalyticsRepository["wallMetrics"]> }>();
   private readonly subscribers = new Set<() => void>();
   private listener?: Promise<{ unlisten(): Promise<void> }>;
   private debounce?: ReturnType<typeof setTimeout>;
+  private publishedSectorIds = new Set<number>();
   constructor(private readonly sql: postgres.Sql, private readonly analytics: AnalyticsRepository) {}
 
   async configuration(): Promise<Settings> {
@@ -58,14 +57,12 @@ export class TvWallService {
   async display(now = new Date()) {
     const config = await this.configuration();
     const { indicators, refreshSeconds, periodDays } = config;
+    this.publishedSectorIds = new Set(config.sectorIds);
     if (!indicators.length) return { refreshSeconds, periodDays, indicators: [] };
     const sectors = config.sectorIds;
-    const endDay = hospitalDay.format(now);
-    const start = new Date(endDay + "T00:00:00Z");
-    start.setUTCDate(start.getUTCDate() - periodDays);
-    const from = start.toISOString().slice(0,10) + " 00:00 America/Sao_Paulo";
-    const to = endDay + " 00:00 America/Sao_Paulo";
-    const key = JSON.stringify([config, endDay, [...sectors].sort((a, b) => a - b)]);
+    const from = new Date(now.getTime() - periodDays * 86_400_000).toISOString();
+    const to = now.toISOString();
+    const key = JSON.stringify(config);
     let entry = this.cache.get(key);
     if (!entry || entry.until <= now.getTime()) {
       const values = this.analytics.wallMetrics({ from, to }, sectors);
@@ -87,12 +84,13 @@ export class TvWallService {
   async subscribe(listener: () => void): Promise<() => void> {
     this.subscribers.add(listener);
     try {
-      this.listener ??= this.sql.listen("fhdod_analytics_changed", () => {
+      this.listener ??= this.sql.listen("fhdod_analytics_changed", sector => {
+        if (sector !== "configuration" && !this.publishedSectorIds.has(Number(sector))) return;
         if (this.debounce) clearTimeout(this.debounce);
         this.debounce = setTimeout(() => {
           this.cache.clear();
           for (const subscriber of this.subscribers) subscriber();
-        }, 3_000);
+        }, 250);
       });
       await this.listener;
     } catch (error) {

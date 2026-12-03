@@ -141,12 +141,14 @@ integration("analytics on disposable PostgreSQL", () => {
         expect(await tv.configure(settings)).toEqual(settings);
         const nextDay = new Date("2050-01-02T03:00:00Z");
         expect(await tv.display(nextDay)).toEqual({refreshSeconds:30,periodDays:1,indicators:[
-          {id:"npsGroups",value:{promoters:0,passives:0,detractors:100},status:"available"},{id:"completionRate",value:null,status:"privacy_suppressed"},{id:"nps",value:-100,status:"available"},
+          {id:"npsGroups",value:{promoters:0,passives:0,detractors:100},status:"available"},{id:"completionRate",value:95,status:"available"},{id:"nps",value:-100,status:"available"},
         ]});
         // A second process updates the singleton while the display cache is warm.
         await new TvWallService(db,repo).configure({...settings,sectorIds:[other!.id,sector!.id]});
-        expect((await tv.display(nextDay)).indicators.every(item => item.value===null)).toBe(true);
-        expect((await tv.display(new Date("2050-01-02T02:59:59Z"))).indicators.every(item => item.value===null)).toBe(true);
+        expect((await tv.display(nextDay)).indicators).toEqual([
+          {id:"npsGroups",value:{promoters:score===10 ? 10 : 5,passives:score===8 ? 5 : 0,detractors:score===5 ? 95 : 90},status:"available"},
+          {id:"completionRate",value:86,status:"available"},{id:"nps",value:score<=6 ? -90 : score<=8 ? -85 : -80,status:"available"},
+        ]);
         await expect(tv.configure({...settings,sectorIds:[2147483647]})).rejects.toMatchObject({code:"TV_WALL_SECTOR_INVALID"});
         await tv.configure({...settings,indicators:[],sectorIds:[]});
         expect(await tv.display(nextDay)).toEqual({refreshSeconds:30,periodDays:1,indicators:[]});

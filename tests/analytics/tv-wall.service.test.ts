@@ -14,7 +14,9 @@ function fixture(value: unknown) {
   }) as unknown as postgres.Sql;
   const analytics = { wallMetrics: async (filter: unknown, sectors: unknown) => {
     metricReads++;
-    expect(filter).toEqual({ from: "2026-11-20 00:00 America/Sao_Paulo", to: "2026-11-27 00:00 America/Sao_Paulo" });
+    const window = filter as { from: string; to: string };
+    expect(window.to).toMatch(/^2026-11-27T12:00:/);
+    expect(new Date(window.to).getTime() - new Date(window.from).getTime()).toBe(7 * 86_400_000);
     expect(sectors).toEqual([7]);
     return { ...(value as object), availability: { completionRate: value && typeof value === "object" && "completionRate" in value && value.completionRate !== null ? "available" : "no_data", nps: value && typeof value === "object" && "nps" in value && value.nps !== null ? "available" : "no_data", npsGroups: value && typeof value === "object" && "npsGroups" in value && value.npsGroups !== null ? "available" : "no_data" } };
   } } as AnalyticsRepository;

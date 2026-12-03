@@ -17,17 +17,22 @@ export function publicWallRoutes(service: TvWallService, limiter?: RequestHandle
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     try {
       selection.parse(req.query);
-      const initial = await service.display(new Date());
-      res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
-      res.flushHeaders();
-      res.on("close", () => { cleanup?.(); if (heartbeat) clearInterval(heartbeat); });
+      let initialized = false;
+      let changed = false;
       const send = async () => {
         try { res.write(`event: indicators\ndata: ${JSON.stringify(await service.display(new Date()))}\n\n`); }
         catch { res.write("event: refresh-error\ndata: {}\n\n"); }
       };
-      res.write(`event: indicators\ndata: ${JSON.stringify(initial)}\n\n`);
-      cleanup = await service.subscribe(() => { void send(); });
+      cleanup = await service.subscribe(() => { if (initialized) void send(); else changed = true; });
+      res.on("close", () => { cleanup?.(); if (heartbeat) clearInterval(heartbeat); });
       if (res.destroyed) { cleanup(); return; }
+      const initial = await service.display(new Date());
+      if (res.destroyed) return;
+      res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
+      res.flushHeaders();
+      res.write(`event: indicators\ndata: ${JSON.stringify(initial)}\n\n`);
+      initialized = true;
+      if (changed) void send();
       heartbeat = setInterval(() => res.write(": keepalive\n\n"), 25_000);
     } catch (error) { cleanup?.(); if (heartbeat) clearInterval(heartbeat); next(error); }
   });

@@ -6,8 +6,8 @@ import type { AuthService } from "../../src/modules/auth/auth.service.js";
 import type { TvWallService } from "../../src/modules/analytics/tv-wall.service.js";
 import { SecurityRateLimiter } from "../../src/security/rate-limiter.js";
 
-const settings = { indicators:["nps"],sectorIds:[2],periodDays:7,refreshSeconds:60 };
-const display = { indicators:[{id:"nps",value:null}],periodDays:7,refreshSeconds:60 };
+const settings = { indicators:["nps"],sectorIds:[2],periodDays:7,refreshSeconds:30 };
+const display = { indicators:[{id:"nps",value:null}],periodDays:7,refreshSeconds:30 };
 const wall = { configuration:async()=>settings,configure:jest.fn(async()=>settings),display:jest.fn(async()=>display) };
 function app(role: string) {
   const auth = {authenticate:async()=>({role,mustChangePassword:false}),recoverCsrfForIdentity:async()=>"csrf"};
