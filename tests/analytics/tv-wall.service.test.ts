@@ -1,3 +1,4 @@
+import { jest } from "@jest/globals";
 import type postgres from "postgres";
 import { TvWallService } from "../../src/modules/analytics/tv-wall.service.js";
 import type { AnalyticsRepository } from "../../src/modules/analytics/analytics.repository.js";
@@ -63,4 +64,13 @@ test("does not turn a failed aggregate query into zero and retries on the next r
     { id: "completionRate", value: null, status: "no_data" }, { id: "nps", value: null, status: "no_data" }, { id: "npsGroups", value: null, status: "no_data" },
   ]);
   expect(calls).toBe(2);
+});
+
+test("an empty administrative selection publishes no indicators or sector aggregates", async () => {
+  const empty = { ...settings, indicators: [], sectorIds: [] };
+  const sql = (async () => [{ settings: empty }]) as unknown as postgres.Sql;
+  const wallMetrics = jest.fn(async () => { throw new Error("unexpected aggregate"); });
+  const service = new TvWallService(sql, { wallMetrics } as unknown as AnalyticsRepository);
+  expect(await service.display()).toEqual({ refreshSeconds: 60, periodDays: 7, indicators: [] });
+  expect(wallMetrics).not.toHaveBeenCalled();
 });

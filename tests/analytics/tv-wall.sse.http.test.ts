@@ -19,6 +19,11 @@ it("sends the latest indicators on every SSE connection and cleans up disconnect
     await new Promise<void>(resolve => server.once("listening", resolve));
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing local server address");
+    for (const query of ["sectorIds=2", "sectorIds=2,3", "sectorIds="]) {
+      const rejected = await fetch(`http://127.0.0.1:${address.port}/api/public/tv-wall/events?${query}`);
+      expect(rejected.status).toBe(400);
+      expect(viewers).toBe(0);
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       const controller = new AbortController();
       const response = await fetch(`http://127.0.0.1:${address.port}/api/public/tv-wall/events`, { signal: controller.signal });

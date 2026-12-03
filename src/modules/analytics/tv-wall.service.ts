@@ -55,13 +55,11 @@ export class TvWallService {
     return tvSettings.parse(saved.settings);
   }
 
-  async display(now = new Date(), selectedSectorIds?: number[]) {
+  async display(now = new Date()) {
     const config = await this.configuration();
     const { indicators, refreshSeconds, periodDays } = config;
     if (!indicators.length) return { refreshSeconds, periodDays, indicators: [] };
-    const sectors = selectedSectorIds ?? config.sectorIds;
-    if (!sectors.length || sectors.some(id => !config.sectorIds.includes(id)))
-      throw new DomainError("TV_WALL_SECTOR_INVALID", "Seleção contém um setor não autorizado.", 400);
+    const sectors = config.sectorIds;
     const endDay = hospitalDay.format(now);
     const start = new Date(endDay + "T00:00:00Z");
     start.setUTCDate(start.getUTCDate() - periodDays);

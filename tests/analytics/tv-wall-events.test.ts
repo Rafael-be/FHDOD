@@ -18,13 +18,13 @@ it("reuses one aggregate for multiple viewers and refreshes after grouped databa
   const changed = jest.fn();
   try {
     const close = await service.subscribe(changed);
-    await Promise.all([service.display(now, [2]), service.display(now, [2])]);
+    await Promise.all([service.display(now), service.display(now)]);
     expect(wallMetrics).toHaveBeenCalledTimes(1);
-    await expect(service.display(now, [4])).rejects.toMatchObject({ code: "TV_WALL_SECTOR_INVALID" });
+    expect(wallMetrics).toHaveBeenCalledWith(expect.anything(), [2, 3]);
     notify("2"); notify("2"); notify("3");
     await jest.advanceTimersByTimeAsync(3_000);
     expect(changed).toHaveBeenCalledTimes(1);
-    await service.display(now, [2]);
+    await service.display(now);
     expect(wallMetrics).toHaveBeenCalledTimes(2);
     close();
     await Promise.resolve();
