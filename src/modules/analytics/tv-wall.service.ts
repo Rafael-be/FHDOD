@@ -4,8 +4,9 @@ import { DomainError } from "../../shared/core.js";
 import type { AnalyticsRepository } from "./analytics.repository.js";
 
 const unique = (items: readonly unknown[]) => new Set(items).size === items.length;
+const indicatorIds = ["completionRate", "npsMean", "npsGroups", "totalEvaluations", "evaluationTrend"] as const;
 export const tvSettings = z.strictObject({
-  indicators: z.array(z.enum(["completionRate", "nps", "npsGroups"])).max(3).refine(unique),
+  indicators: z.array(z.enum(indicatorIds)).max(indicatorIds.length).refine(unique),
   sectorIds: z.array(z.number().int().positive().max(2147483647)).max(200).refine(unique),
   periodDays: z.number().int().min(1).max(90),
   refreshSeconds: z.number().int().min(30).max(3600),
@@ -13,21 +14,32 @@ export const tvSettings = z.strictObject({
   message: "Selecione ao menos um setor para publicar indicadores.", path: ["sectorIds"],
 });
 type Settings = z.infer<typeof tvSettings>;
+function storedSettings(input: unknown): Settings {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return tvSettings.parse(input);
+  const settings = input as Record<string, unknown>;
+  return tvSettings.parse({ ...settings, indicators: Array.isArray(settings.indicators)
+    ? settings.indicators.map(id => id === "nps" ? "npsMean" : id) : settings.indicators });
+}
 const nullablePercentage = z.number().int().min(0).max(100).nullable();
 const availability = z.enum(["available", "no_data", "privacy_suppressed"]);
 const wallValues = z.strictObject({
   completionRate: nullablePercentage,
-  nps: z.number().int().min(-100).max(100).nullable(),
+  npsMean: z.number().min(0).max(10).nullable(),
   npsGroups: z.strictObject({
     promoters: z.number().int().min(0).max(100),
     passives: z.number().int().min(0).max(100),
     detractors: z.number().int().min(0).max(100),
   }).nullable(),
+  totalEvaluations: z.number().int().nonnegative(),
+  evaluationTrend: z.array(z.strictObject({ date: z.iso.date(), count: z.number().int().nonnegative() })),
   availability: z.strictObject({
-    completionRate: availability, nps: availability, npsGroups: availability,
+    completionRate: availability, npsMean: availability, npsGroups: availability,
+    totalEvaluations: availability, evaluationTrend: availability,
   }),
-}).refine(metrics => (["completionRate", "nps", "npsGroups"] as const).every(id =>
-  (metrics[id] !== null) === (metrics.availability[id] === "available")), {
+}).refine(metrics => (["completionRate", "npsMean", "npsGroups"] as const).every(id =>
+  (metrics[id] !== null) === (metrics.availability[id] === "available"))
+  && metrics.availability.totalEvaluations === "available"
+  && metrics.availability.evaluationTrend === "available", {
   message: "Disponibilidade inconsistente dos indicadores.",
 });
 
@@ -36,12 +48,13 @@ export class TvWallService {
   private readonly subscribers = new Set<() => void>();
   private listener?: Promise<{ unlisten(): Promise<void> }>;
   private debounce?: ReturnType<typeof setTimeout>;
+  private refreshTimer?: ReturnType<typeof setInterval>;
   private publishedSectorIds = new Set<number>();
   constructor(private readonly sql: postgres.Sql, private readonly analytics: AnalyticsRepository) {}
 
   async configuration(): Promise<Settings> {
     const [row] = await this.sql`select settings from tv_wall_configuration where id=1`;
-    return tvSettings.parse(row?.settings);
+    return storedSettings(row?.settings);
   }
 
   async configure(settings: Settings): Promise<Settings> {
@@ -78,7 +91,10 @@ export class TvWallService {
       throw new Error("Agregados inválidos da TV Wall.");
     }
     const metrics = parsed.data;
-    return { refreshSeconds, periodDays, indicators: indicators.map(id => ({ id, value: metrics[id], status: metrics.availability[id] })) };
+    return { refreshSeconds, periodDays, indicators: indicators.map(id => ({
+      id, value: id === "npsMean" && metrics.npsMean !== null
+        ? Math.round(metrics.npsMean * 10) / 10 : metrics[id], status: metrics.availability[id],
+    })) };
   }
 
   async subscribe(listener: () => void): Promise<() => void> {
@@ -93,6 +109,10 @@ export class TvWallService {
         }, 250);
       });
       await this.listener;
+      this.refreshTimer ??= setInterval(() => {
+        this.cache.clear();
+        for (const subscriber of this.subscribers) subscriber();
+      }, 30_000);
     } catch (error) {
       this.subscribers.delete(listener);
       this.listener = undefined;
@@ -105,6 +125,8 @@ export class TvWallService {
       this.subscribers.delete(listener);
       if (!this.subscribers.size) {
         if (this.debounce) clearTimeout(this.debounce);
+        if (this.refreshTimer) clearInterval(this.refreshTimer);
+        this.refreshTimer = undefined;
         const listening = this.listener;
         this.listener = undefined;
         void listening?.then(handle => handle.unlisten()).catch(() => undefined);

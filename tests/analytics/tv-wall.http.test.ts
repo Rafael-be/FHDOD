@@ -6,8 +6,8 @@ import type { AuthService } from "../../src/modules/auth/auth.service.js";
 import type { TvWallService } from "../../src/modules/analytics/tv-wall.service.js";
 import { SecurityRateLimiter } from "../../src/security/rate-limiter.js";
 
-const settings = { indicators:["nps"],sectorIds:[2],periodDays:7,refreshSeconds:30 };
-const display = { indicators:[{id:"nps",value:null}],periodDays:7,refreshSeconds:30 };
+const settings = { indicators:["npsMean"],sectorIds:[2],periodDays:7,refreshSeconds:30 };
+const display = { indicators:[{id:"npsMean",value:null}],periodDays:7,refreshSeconds:30 };
 const wall = { configuration:async()=>settings,configure:jest.fn(async()=>settings),display:jest.fn(async()=>display) };
 function app(role: string) {
   const auth = {authenticate:async()=>({role,mustChangePassword:false}),recoverCsrfForIdentity:async()=>"csrf"};
@@ -29,7 +29,7 @@ it("restricts configuration writes to a superuser with CSRF and an explicit vali
   const client = request(app("superuser"));
   await client.get("/api/tv-wall/config").set("Cookie","access_token=x").expect(200,{data:settings});
   await client.put("/api/tv-wall/config").set("Cookie","access_token=x").send(settings).expect(403);
-  for (const changes of [{sectorIds:[]},{indicators:["ombudsman"]},{indicators:["nps","nps"]},{periodDays:0},{refreshSeconds:1}])
+  for (const changes of [{sectorIds:[]},{indicators:["nps"]},{indicators:["ombudsman"]},{indicators:["npsMean","npsMean"]},{periodDays:0},{refreshSeconds:1}])
     await client.put("/api/tv-wall/config").set("Cookie","access_token=x").set("x-csrf-token","csrf").send({...settings,...changes}).expect(400);
   expect(wall.configure).not.toHaveBeenCalled();
   await client.put("/api/tv-wall/config").set("Cookie","access_token=x").set("x-csrf-token","csrf").send(settings).expect(200,{data:settings});

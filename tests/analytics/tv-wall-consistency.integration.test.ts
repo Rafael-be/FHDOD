@@ -82,11 +82,11 @@ integration("TV Wall and Analytics consistency on disposable PostgreSQL", () => 
           sectorIds: [fixture.sectorId, fixture.otherSectorId] })).rejects.toMatchObject({ code: "FORBIDDEN" });
         expect((await analytics.dashboard(manager, filter)).sessions.started).toBe(20);
 
-        await wall.configure({ sectorIds: [fixture.sectorId], indicators: ["completionRate", "nps", "npsGroups"],
+        await wall.configure({ sectorIds: [fixture.sectorId], indicators: ["completionRate", "npsMean", "npsGroups"],
           periodDays: 1, refreshSeconds: 30 });
         const now = new Date("2050-01-02T03:00:00Z");
         expect(await wall.display(now)).toEqual({ periodDays: 1, refreshSeconds: 30, indicators: [
-          { id: "completionRate", value: 50, status: "available" }, { id: "nps", value: 0, status: "available" },
+          { id: "completionRate", value: 50, status: "available" }, { id: "npsMean", value: 5, status: "available" },
           { id: "npsGroups", value: { promoters: 50, passives: 0, detractors: 50 }, status: "available" },
         ] });
         const publicResponse = await request(createApp({ NODE_ENV: "test" } as AppConfig, {
@@ -95,14 +95,16 @@ integration("TV Wall and Analytics consistency on disposable PostgreSQL", () => 
         })).get("/api/public/tv-wall").expect(200);
         expect(publicResponse.body.data.indicators).toEqual([
           { id: "completionRate", value: 50, status: "available" },
-          { id: "nps", value: 0, status: "available" },
+          { id: "npsMean", value: 5, status: "available" },
           { id: "npsGroups", value: { promoters: 50, passives: 0, detractors: 50 }, status: "available" },
         ]);
 
         await sql`update submission_form_answers set score=7 where session_id=${incomplete[0]} and question_id=${nps.questionId}`;
+        expect((await repository.wallMetrics({ from: new Date(now.getTime() - 86_400_000).toISOString(),
+          to: now.toISOString() }, [fixture.sectorId])).npsMean).toBe(5.35);
         expect((await new TvWallService(sql, repository).display(now)).indicators).toEqual([
           { id: "completionRate", value: 50, status: "available" },
-          { id: "nps", value: 5, status: "available" },
+          { id: "npsMean", value: 5.4, status: "available" },
           { id: "npsGroups", value: { promoters: 50, passives: 5, detractors: 45 }, status: "available" },
         ]);
         await sql`update submission_form_answers set score=0 where session_id=${incomplete[0]} and question_id=${nps.questionId}`;
@@ -114,7 +116,7 @@ integration("TV Wall and Analytics consistency on disposable PostgreSQL", () => 
         expect((await wall.display(new Date(now.getTime() + 1_000))).indicators[0]!.value).toBe(50);
         const refreshed = await wall.display(new Date(now.getTime() + 31_000));
         expect(refreshed.indicators).toEqual([
-          { id: "completionRate", value: 100, status: "available" }, { id: "nps", value: 100, status: "available" },
+          { id: "completionRate", value: 100, status: "available" }, { id: "npsMean", value: 10, status: "available" },
           { id: "npsGroups", value: { promoters: 100, passives: 0, detractors: 0 }, status: "available" },
         ]);
         expect(JSON.stringify(refreshed)).not.toMatch(/email|password|patient|phone|question|sectorId|sessionId/);
@@ -123,13 +125,13 @@ integration("TV Wall and Analytics consistency on disposable PostgreSQL", () => 
         expect((await analytics.dashboard(actor, filter)).sessions).toMatchObject({ started: 20, complete: 0 });
         expect((await wall.display(new Date(now.getTime() + 62_000))).indicators[0]!.value).toBe(0);
 
-        await wall.configure({ sectorIds: [fixture.otherSectorId], indicators: ["completionRate", "nps", "npsGroups"],
+        await wall.configure({ sectorIds: [fixture.otherSectorId], indicators: ["completionRate", "npsMean", "npsGroups"],
           periodDays: 1, refreshSeconds: 30 });
         expect((await analytics.heatmap(actor, { ...filter, sectorId: fixture.otherSectorId }))[0]).toMatchObject({
           started: 0, completed: 0, satisfactionMean: null, npsMean: null, completionRate: null,
         });
         expect((await wall.display(now)).indicators).toEqual([
-          { id: "completionRate", value: null, status: "no_data" }, { id: "nps", value: null, status: "no_data" }, { id: "npsGroups", value: null, status: "no_data" },
+          { id: "completionRate", value: null, status: "no_data" }, { id: "npsMean", value: null, status: "no_data" }, { id: "npsGroups", value: null, status: "no_data" },
         ]);
         throw rollback;
       })).rejects.toBe(rollback);

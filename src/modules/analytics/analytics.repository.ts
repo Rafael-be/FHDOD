@@ -135,29 +135,57 @@ export class AnalyticsRepository {
   }
   async wallMetrics(filter: AnalyticsFilter, sectors: number[]) {
     const [row] = await this.sql<{
-      completionRate: number | null; nps: number | null;
+      completionRate: number | null; npsMean: number | null;
       npsGroups: { promoters: number; passives: number; detractors: number } | null;
-      availability: { completionRate: "available" | "no_data" | "privacy_suppressed"; nps: "available" | "no_data" | "privacy_suppressed"; npsGroups: "available" | "no_data" | "privacy_suppressed" };
+      totalEvaluations: number; evaluationTrend: { date: string; count: number }[];
+      availability: { completionRate: "available" | "no_data" | "privacy_suppressed"; npsMean: "available" | "no_data" | "privacy_suppressed"; npsGroups: "available" | "no_data" | "privacy_suppressed"; totalEvaluations: "available"; evaluationTrend: "available" };
     }[]>`
       ${this.cohort(filter, sectors)}, completion as (
         select count(*) as n, count(*) filter(where status='complete') as done from candidates
       ), groups as (
         select case when score>=9 then 'promoters' when score>=7 then 'passives' else 'detractors' end as category,
-          count(*) as n
+          count(*) as n, sum(score) as points
         from answers where is_nps and status='answered' group by 1
       ), ratings as (
-        select sum(n) as total,
+        select sum(n) as total, (sum(points)::numeric/nullif(sum(n),0))::float8 as mean,
           coalesce(sum(n) filter(where category='promoters'),0) as promoters,
           coalesce(sum(n) filter(where category='passives'),0) as passives,
           coalesce(sum(n) filter(where category='detractors'),0) as detractors from groups
+      ), completed as materialized (
+        select s.id, (s.ended_at at time zone 'America/Sao_Paulo')::date as day
+        from submission_sessions s
+        where s.status='complete' and s.ended_at>=${filter.from}::text::timestamptz
+          and s.ended_at<${filter.to}::text::timestamptz and s.sector_id=any(${sectors}::int[])
+          and (exists (
+            select 1 from submission_form_answers a
+            join submission_form_questions q on q.form_version_id=a.form_version_id and q.question_id=a.question_id
+            where s.form_version_id is not null and a.session_id=s.id and a.status='answered'
+              and a.score between (case when q.is_nps then 0 else 1 end) and (case when q.is_nps then 10 else 5 end)
+          ) or (s.form_version_id is null and exists (
+            select 1 from submission_session_questions q join submission_answers a on a.session_question_id=q.id
+            where q.session_id=s.id and a.status='answered'
+              and a.score between (case when q.is_nps then 0 else 1 end) and (case when q.is_nps then 10 else 5 end)
+          )))
+      ), daily as (
+        select day, count(*)::int as n from completed group by day
+      ), days as (
+        select generate_series(
+          (${filter.from}::text::timestamptz at time zone 'America/Sao_Paulo')::date,
+          (${filter.to}::text::timestamptz at time zone 'America/Sao_Paulo')::date,
+          interval '1 day')::date as day
       ) select case when n>0 then round(100.0*done/n)::float8 end as "completionRate",
-        case when total>0 then round(100.0*(promoters-detractors)/total)::float8 end as nps,
+        mean as "npsMean",
         case when total>0 then jsonb_build_object('promoters',round(100.0*promoters/total),
           'passives',round(100.0*passives/total),'detractors',round(100.0*detractors/total)) end as "npsGroups",
+        (select count(*)::int from completed) as "totalEvaluations",
+        (select coalesce(jsonb_agg(jsonb_build_object('date',to_char(days.day,'YYYY-MM-DD'),
+          'count',coalesce(daily.n,0)) order by days.day),'[]'::jsonb)
+          from days left join daily on daily.day=days.day) as "evaluationTrend",
         jsonb_build_object(
           'completionRate',case when n=0 then 'no_data' else 'available' end,
-          'nps',case when total is null then 'no_data' else 'available' end,
-          'npsGroups',case when total is null then 'no_data' else 'available' end
+          'npsMean',case when total is null then 'no_data' else 'available' end,
+          'npsGroups',case when total is null then 'no_data' else 'available' end,
+          'totalEvaluations','available','evaluationTrend','available'
         ) as availability
         from completion cross join ratings`;
     return row!;

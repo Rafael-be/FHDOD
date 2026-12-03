@@ -9,7 +9,7 @@ it("sends the latest indicators on every SSE connection and cleans up disconnect
   let notify: (() => void) | undefined;
   let current = 10;
   const wall = {
-    display: async () => ({ periodDays: 1, refreshSeconds: 30, indicators: [{ id: "nps", value: current, status: "available" }] }),
+    display: async () => ({ periodDays: 1, refreshSeconds: 30, indicators: [{ id: "npsMean", value: current, status: "available" }] }),
     subscribe: async (listener: () => void) => { viewers++; notify = listener; return () => { viewers--; closed++; }; },
   } as unknown as TvWallService;
   const auth = {} as AuthService;

@@ -19,8 +19,15 @@ export function publicWallRoutes(service: TvWallService, limiter?: RequestHandle
       selection.parse(req.query);
       let initialized = false;
       let changed = false;
+      let lastData = "";
       const send = async () => {
-        try { res.write(`event: indicators\ndata: ${JSON.stringify(await service.display(new Date()))}\n\n`); }
+        try {
+          const data = JSON.stringify(await service.display(new Date()));
+          if (data !== lastData && !res.destroyed) {
+            lastData = data;
+            res.write(`event: indicators\ndata: ${data}\n\n`);
+          }
+        }
         catch { res.write("event: refresh-error\ndata: {}\n\n"); }
       };
       cleanup = await service.subscribe(() => { if (initialized) void send(); else changed = true; });
@@ -30,7 +37,8 @@ export function publicWallRoutes(service: TvWallService, limiter?: RequestHandle
       if (res.destroyed) return;
       res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
       res.flushHeaders();
-      res.write(`event: indicators\ndata: ${JSON.stringify(initial)}\n\n`);
+      lastData = JSON.stringify(initial);
+      res.write(`event: indicators\ndata: ${lastData}\n\n`);
       initialized = true;
       if (changed) void send();
       heartbeat = setInterval(() => res.write(": keepalive\n\n"), 25_000);
