@@ -14,6 +14,7 @@ export const tvSettings = z.strictObject({
 });
 type Settings = z.infer<typeof tvSettings>;
 const nullablePercentage = z.number().int().min(0).max(100).nullable();
+const availability = z.enum(["available", "no_data", "privacy_suppressed"]);
 const wallValues = z.strictObject({
   completionRate: nullablePercentage,
   nps: z.number().int().min(-100).max(100).nullable(),
@@ -22,6 +23,12 @@ const wallValues = z.strictObject({
     passives: z.number().int().min(0).max(100),
     detractors: z.number().int().min(0).max(100),
   }).nullable(),
+  availability: z.strictObject({
+    completionRate: availability, nps: availability, npsGroups: availability,
+  }),
+}).refine(metrics => (["completionRate", "nps", "npsGroups"] as const).every(id =>
+  (metrics[id] !== null) === (metrics.availability[id] === "available")), {
+  message: "Disponibilidade inconsistente dos indicadores.",
 });
 
 const hospitalDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" });
@@ -76,7 +83,7 @@ export class TvWallService {
       throw new Error("Agregados inválidos da TV Wall.");
     }
     const metrics = parsed.data;
-    return { refreshSeconds, periodDays, indicators: indicators.map(id => ({ id, value: metrics[id] })) };
+    return { refreshSeconds, periodDays, indicators: indicators.map(id => ({ id, value: metrics[id], status: metrics.availability[id] })) };
   }
 
   async subscribe(listener: () => void): Promise<() => void> {

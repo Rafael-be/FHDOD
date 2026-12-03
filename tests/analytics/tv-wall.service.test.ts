@@ -15,7 +15,7 @@ function fixture(value: unknown) {
     metricReads++;
     expect(filter).toEqual({ from: "2026-11-20 00:00 America/Sao_Paulo", to: "2026-11-27 00:00 America/Sao_Paulo" });
     expect(sectors).toEqual([7]);
-    return value;
+    return { ...(value as object), availability: { completionRate: value && typeof value === "object" && "completionRate" in value && value.completionRate !== null ? "available" : "no_data", nps: value && typeof value === "object" && "nps" in value && value.nps !== null ? "available" : "no_data", npsGroups: value && typeof value === "object" && "npsGroups" in value && value.npsGroups !== null ? "available" : "no_data" } };
   } } as AnalyticsRepository;
   return { service: new TvWallService(sql, analytics), readings: () => ({ configurationReads, metricReads }), change: (next: typeof settings) => { current = next; } };
 }
@@ -24,8 +24,8 @@ test("returns only valid, finite contract values and keeps semantic nulls", asyn
   const { service, readings } = fixture({ completionRate: null, nps: -20, npsGroups: { promoters: 20, passives: 40, detractors: 40 } });
   const now = new Date("2026-11-27T12:00:00Z");
   const expected = { refreshSeconds: 60, periodDays: 7, indicators: [
-    { id: "completionRate", value: null }, { id: "nps", value: -20 },
-    { id: "npsGroups", value: { promoters: 20, passives: 40, detractors: 40 } },
+    { id: "completionRate", value: null, status: "no_data" }, { id: "nps", value: -20, status: "available" },
+    { id: "npsGroups", value: { promoters: 20, passives: 40, detractors: 40 }, status: "available" },
   ] };
   expect(await service.display(now)).toEqual(expected);
   expect(await service.display(new Date(now.getTime() + 10_000))).toEqual(expected);
@@ -54,13 +54,13 @@ test("does not turn a failed aggregate query into zero and retries on the next r
   const analytics = { wallMetrics: async () => {
     calls++;
     if (calls === 1) throw new Error("database unavailable");
-    return { completionRate: null, nps: null, npsGroups: null };
+    return { completionRate: null, nps: null, npsGroups: null, availability: { completionRate: "no_data", nps: "no_data", npsGroups: "no_data" } };
   } } as AnalyticsRepository;
   const service = new TvWallService(sql, analytics);
   const now = new Date("2026-11-27T12:00:00Z");
   await expect(service.display(now)).rejects.toThrow("database unavailable");
   expect((await service.display(now)).indicators).toEqual([
-    { id: "completionRate", value: null }, { id: "nps", value: null }, { id: "npsGroups", value: null },
+    { id: "completionRate", value: null, status: "no_data" }, { id: "nps", value: null, status: "no_data" }, { id: "npsGroups", value: null, status: "no_data" },
   ]);
   expect(calls).toBe(2);
 });

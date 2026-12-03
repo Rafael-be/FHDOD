@@ -141,7 +141,7 @@ integration("analytics on disposable PostgreSQL", () => {
         expect(await tv.configure(settings)).toEqual(settings);
         const nextDay = new Date("2050-01-02T03:00:00Z");
         expect(await tv.display(nextDay)).toEqual({refreshSeconds:30,periodDays:1,indicators:[
-          {id:"npsGroups",value:{promoters:0,passives:0,detractors:100}},{id:"completionRate",value:null},{id:"nps",value:-100},
+          {id:"npsGroups",value:{promoters:0,passives:0,detractors:100},status:"available"},{id:"completionRate",value:null,status:"privacy_suppressed"},{id:"nps",value:-100,status:"available"},
         ]});
         // A second process updates the singleton while the display cache is warm.
         await new TvWallService(db,repo).configure({...settings,sectorIds:[other!.id,sector!.id]});

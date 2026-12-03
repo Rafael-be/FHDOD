@@ -29,7 +29,7 @@ integration("TV configuration with the production Drizzle/Postgres.js client", (
           await client.put("/api/tv-wall/config").set("Cookie","access_token=test").set("x-csrf-token","csrf").send(settings).expect(200,{data:settings});
           expect(await sql`select jsonb_typeof(settings) as kind,settings from tv_wall_configuration where id=1`).toEqual([{kind:"object",settings}]);
           await client.get("/api/tv-wall/config").set("Cookie","access_token=test").expect(200,{data:settings});
-          const shown = await client.get("/api/public/tv-wall").expect(200,{data:{indicators:indicators.map(id=>({id,value:null})),periodDays:7,refreshSeconds:30}});
+          const shown = await client.get("/api/public/tv-wall").expect(200,{data:{indicators:indicators.map(id=>({id,value:null,status:"no_data"})),periodDays:7,refreshSeconds:30}});
           expect(shown.headers["set-cookie"]).toBeUndefined();
         }
         throw rollback;

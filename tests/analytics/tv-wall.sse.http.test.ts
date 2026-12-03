@@ -6,9 +6,11 @@ import type { TvWallService } from "../../src/modules/analytics/tv-wall.service.
 it("sends the latest indicators on every SSE connection and cleans up disconnected viewers", async () => {
   let viewers = 0;
   let closed = 0;
+  let notify: (() => void) | undefined;
+  let current = 10;
   const wall = {
-    display: async () => ({ periodDays: 1, refreshSeconds: 30, indicators: [{ id: "nps", value: 10 }] }),
-    subscribe: async () => { viewers++; return () => { viewers--; closed++; }; },
+    display: async () => ({ periodDays: 1, refreshSeconds: 30, indicators: [{ id: "nps", value: current, status: "available" }] }),
+    subscribe: async (listener: () => void) => { viewers++; notify = listener; return () => { viewers--; closed++; }; },
   } as unknown as TvWallService;
   const auth = {} as AuthService;
   const app = createApp({ NODE_ENV: "test" } as AppConfig, { authService: auth, tvWallService: wall });
@@ -25,7 +27,16 @@ it("sends the latest indicators on every SSE connection and cleans up disconnect
       const reader = response.body!.getReader();
       const first = new TextDecoder().decode((await reader.read()).value);
       expect(first).toContain("event: indicators");
-      expect(first).toContain('"value":10');
+      expect(first).toContain(attempt === 0 ? '"value":10' : '"value":0');
+      expect(first).toContain('"status":"available"');
+      if (attempt === 0) {
+        current = 0;
+        notify?.();
+        const updated = new TextDecoder().decode((await reader.read()).value);
+        expect(updated).toContain('event: indicators');
+        expect(updated).toContain('"value":0');
+        expect(updated).toContain('"status":"available"');
+      }
       controller.abort();
       await new Promise(resolve => setTimeout(resolve, 20));
       expect(viewers).toBe(0);

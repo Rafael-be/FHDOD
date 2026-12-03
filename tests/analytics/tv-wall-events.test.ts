@@ -11,7 +11,7 @@ it("reuses one aggregate for multiple viewers and refreshes after grouped databa
     notify = callback; return { unlisten };
   } } as unknown as postgres.Sql;
   const wallMetrics = jest.fn(async () => ({ completionRate: 50, nps: 10,
-    npsGroups: { promoters: 40, passives: 30, detractors: 30 } }));
+    npsGroups: { promoters: 40, passives: 30, detractors: 30 }, availability: { completionRate: "available", nps: "available", npsGroups: "available" } }));
   const service = new TvWallService(sql, { wallMetrics } as unknown as AnalyticsRepository);
   jest.spyOn(service, "configuration").mockResolvedValue({ indicators: ["nps"], sectorIds: [2, 3], periodDays: 1, refreshSeconds: 30 });
   const now = new Date("2050-01-02T03:00:00Z");

@@ -137,6 +137,7 @@ export class AnalyticsRepository {
     const [row] = await this.sql<{
       completionRate: number | null; nps: number | null;
       npsGroups: { promoters: number; passives: number; detractors: number } | null;
+      availability: { completionRate: "available" | "no_data" | "privacy_suppressed"; nps: "available" | "no_data" | "privacy_suppressed"; npsGroups: "available" | "no_data" | "privacy_suppressed" };
     }[]>`
       ${this.cohort(filter, sectors)}, completion as (
         select count(*) as n, count(*) filter(where status='complete') as done from candidates
@@ -153,7 +154,16 @@ export class AnalyticsRepository {
           then round(100.0*done/n)::float8 end as "completionRate",
         case when visible then round(100.0*(promoters-detractors)/total)::float8 end as nps,
         case when visible then jsonb_build_object('promoters',round(100.0*promoters/total),
-          'passives',round(100.0*passives/total),'detractors',round(100.0*detractors/total)) end as "npsGroups"
+          'passives',round(100.0*passives/total),'detractors',round(100.0*detractors/total)) end as "npsGroups",
+        jsonb_build_object(
+          'completionRate',case when n=0 then 'no_data'
+            when n>=10 and (done=0 or done>=10) and (n=done or n-done>=10) then 'available'
+            else 'privacy_suppressed' end,
+          'nps',case when total is null then 'no_data'
+            when visible then 'available' else 'privacy_suppressed' end,
+          'npsGroups',case when total is null then 'no_data'
+            when visible then 'available' else 'privacy_suppressed' end
+        ) as availability
         from completion cross join ratings`;
     return row!;
   }

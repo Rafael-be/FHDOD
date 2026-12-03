@@ -161,10 +161,12 @@ Erros de consulta incluem 400 `VALIDATION_ERROR`, 401 `UNAUTHENTICATED` e 403 `F
 |---|---|---|
 | GET `/api/tv-wall/config` | Cookie de superusuário | 200 com a configuração em `data`. |
 | PUT `/api/tv-wall/config` | Cookie de superusuário e cabeçalho `x-csrf-token`. Envie a configuração completa em JSON | 200 com a configuração persistida em `data`. A última escrita confirmada define a configuração. |
-| GET `/api/public/tv-wall` | Somente leitura, sem parâmetros. A televisão pode usar `credentials:"omit"` | 200 com `{periodDays,refreshSeconds,indicators:[{id,value}]}` em `data`, na ordem configurada. |
+| GET `/api/public/tv-wall` | Somente leitura; `sectorIds` opcional (subconjunto da configuração). A televisão pode usar `credentials:"omit"` | 200 com `{periodDays,refreshSeconds,indicators:[{id,value,status}]}` em `data`, na ordem configurada. |
 
 A configuração inicial é `{"indicators":[],"sectorIds":[],"periodDays":7,"refreshSeconds":60}`. Os indicadores aceitos são `completionRate`, `nps`, `npsGroups`. `sectorIds` contém até 200 setores ativos no momento da configuração. Para publicar um indicador é obrigatório escolher ao menos um setor. Ambas as listas exigem itens únicos. `periodDays` aceita inteiros de 1 a 90 e `refreshSeconds` de 30 a 3600. Uma lista vazia de indicadores desliga a exibição.
 
+Cada indicador publicado inclui `status`: `available` quando há valor, `no_data` sem sessões ou respostas elegíveis, ou `privacy_suppressed` quando há dados abaixo do limite de publicação. Indicadores desabilitados são omitidos da lista. O estado não expõe contagens protegidas.
+
 Para `completionRate` e `nps`, `value` é um número inteiro ou `null`. Para `npsGroups`, é `{promoters,passives,detractors}` em porcentagens inteiras ou `null`. Mostre o estado indisponível quando o valor for nulo. Use `refreshSeconds` para o próximo GET. O frontend administrativo pode obter o token CSRF com `GET /api/auth/csrf`. O navegador público só precisa da rota de exibição.
 
-As rotas administrativas retornam os erros de autenticação e autorização descritos acima. O PUT também retorna 403 `CSRF_INVALID`, 400 `TV_WALL_SECTOR_INVALID` para setor inexistente ou inativo e 400 `VALIDATION_ERROR` para campos inválidos. Query na rota pública retorna 400 `VALIDATION_ERROR`.
+As rotas administrativas retornam os erros de autenticação e autorização descritos acima. O PUT também retorna 403 `CSRF_INVALID`, 400 `TV_WALL_SECTOR_INVALID` para setor inexistente ou inativo e 400 `VALIDATION_ERROR` para campos inválidos. Query inválida na rota pública retorna 400 `VALIDATION_ERROR`.
