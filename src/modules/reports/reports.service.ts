@@ -3,7 +3,7 @@ import type { AnalyticsService } from "../analytics/analytics.service.js";
 import type { AnalyticsRepository } from "../analytics/analytics.repository.js";
 import { DomainError } from "../../shared/core.js";
 import type { ReportsRepository, ReportQuestion, TicketSummary } from "./reports.repository.js";
-import type { ReportRequest } from "./reports.schemas.js";
+import { isCurrentMonth, previousMonthPeriod, type ReportRequest } from "./reports.schemas.js";
 
 const descriptions = {
   general:"Experiência do paciente",sector:"Experiência por setor",questions:"Satisfação por perguntas",ombudsman:"Ouvidoria gerencial",
@@ -11,6 +11,57 @@ const descriptions = {
 export interface ReportModel {
   type:ReportRequest["type"]; title:string; filters:{from:string;to:string;sectorId:number|null;sectorName:string|null;timeZone:string}; generatedAt:string;
   indicators:Record<string,number|null>; tables:Record<string,Record<string,unknown>[]>; recordCount:number; warnings:string[]; minimumResponses:number;
+  comparison?: ReportComparison;
+}
+export interface ReportComparison {
+  kind:"previous_month";
+  currentPeriod:{from:string;to:string;partial:boolean};
+  previousPeriod:{from:string;to:string};
+  previousIndicators:Record<string,number|null>;
+  changes:Record<string,{absolute:number|null;relativePercent?:number|null;unit?:"percentage_points"|"value";unavailable?:"current_no_data"|"previous_no_data"}>;
+  questions?:{questionId:number;questionVersionId:number;sectorId?:number;text?:string;current:{mean:number|null;responses:number};previous:{mean:number|null;responses:number};changes:Record<string,{absolute:number|null;relativePercent?:number|null;unit?:"value"|"count";unavailable?:"current_no_data"|"previous_no_data"}>}[];
+}
+
+const percentageIndicators=new Set(["completionRate","positivePercentage","resolutionPercentage"]);
+const numberValue=(value:number|null|undefined):number|null=>typeof value==="number"&&Number.isFinite(value)?value:null;
+function indicatorChange(current:number|null,previous:number|null,key:string) {
+  const currentNumber=numberValue(current),previousNumber=numberValue(previous);
+  if(currentNumber===null||previousNumber===null)
+    return {absolute:null, ...(percentageIndicators.has(key)?{unit:"percentage_points" as const}:{relativePercent:null}), ...(currentNumber===null?{unavailable:"current_no_data" as const}:{unavailable:"previous_no_data" as const})};
+  const absolute=currentNumber-previousNumber;
+  if(percentageIndicators.has(key))return {absolute,unit:"percentage_points" as const};
+  if(key.endsWith("Mean"))return {absolute,unit:"value" as const};
+  return {absolute,relativePercent:previousNumber===0?null:absolute/previousNumber*100};
+}
+function questionChange(current:number|null,previous:number|null,key:"mean"|"responses") {
+  const change=indicatorChange(current,previous,key);
+  return key==="mean"?{...change,unit:"value" as const}:{...change,unit:"count" as const};
+}
+function buildComparison(current:ReportModel,previous:ReportModel,previousPeriod:{from:string;to:string},partial:boolean):ReportComparison {
+  const previousIndicators:Record<string,number|null>={};
+  const changes:ReportComparison["changes"]={};
+  for(const [key,value] of Object.entries(current.indicators)) {
+    const previousValue=previous.indicators[key]??null;
+    previousIndicators[key]=previousValue;
+    changes[key]=indicatorChange(value,previousValue,key);
+  }
+  let questions:ReportComparison["questions"];
+  if(current.type==="questions"||current.type==="sector") {
+    const previousRows=new Map((previous.tables.questions??[]).map(row=>[
+      `${String(row.sectorId??"")}:${String(row.questionId)}:${String(row.questionVersionId)}`,
+      row,
+    ]));
+    questions=(current.tables.questions??[]).flatMap(row=>{
+      const previousRow=previousRows.get(`${String(row.sectorId??"")}:${String(row.questionId)}:${String(row.questionVersionId)}`);
+      if(!previousRow||String(previousRow.text??"")!==String(row.text??""))return [];
+      const currentMean=numberValue(row.mean as number|null),previousMean=numberValue(previousRow.mean as number|null);
+      const currentResponses=numberValue(row.responses as number|null),previousResponses=numberValue(previousRow.responses as number|null);
+      return [{questionId:Number(row.questionId),questionVersionId:Number(row.questionVersionId),...(row.sectorId===undefined?{}:{sectorId:Number(row.sectorId)}),...(row.text===undefined?{}:{text:String(row.text)}),
+        current:{mean:currentMean,responses:currentResponses??0},previous:{mean:previousMean,responses:previousResponses??0},
+        changes:{mean:questionChange(currentMean,previousMean,"mean"),responses:questionChange(currentResponses,previousResponses,"responses")}}];
+    });
+  }
+  return {kind:"previous_month",currentPeriod:{from:current.filters.from,to:current.filters.to,partial},previousPeriod,previousIndicators,changes,...(questions?{questions}:{})};
 }
 export class ReportsService {
   constructor(private readonly reports:ReportsRepository,private readonly analytics:AnalyticsService,private readonly analyticsRepository:AnalyticsRepository) {}
@@ -29,6 +80,19 @@ export class ReportsService {
       .map(([type,description])=>({type,description,formats:["pdf","xlsx"],filters:{from:true,to:true,sectorId:type==="sector"?"required":type==="general"?"not_applicable":"optional"}}));
   }
   async preview(actor:AuthIdentity,input:ReportRequest):Promise<ReportModel> {
+    if(input.compareWithPreviousMonth!==true)return this.previewBase(actor,input);
+    const previousPeriod=previousMonthPeriod(input);
+    const [current,previous]=await Promise.all([
+      this.previewBase(actor,input),
+      this.previewBase(actor,{...input,from:previousPeriod.from,to:previousPeriod.to,compareWithPreviousMonth:false}),
+    ]);
+    const partial=isCurrentMonth(input);
+    if(partial)current.warnings.push("O m\\u00eas selecionado ainda est\\u00e1 em andamento; a compara\\u00e7\\u00e3o considera o per\\u00edodo atual parcial.");
+    if(!previous.recordCount)current.warnings.push("O m\\u00eas anterior n\\u00e3o possui observa\\u00e7\\u00f5es; varia\\u00e7\\u00f5es relativas indefinidas foram retornadas como nulas.");
+    return {...current,comparison:buildComparison(current,previous,previousPeriod,partial)};
+  }
+
+  private async previewBase(actor:AuthIdentity,input:ReportRequest):Promise<ReportModel> {
     if (input.type==="ombudsman" && actor.role!=="superuser") throw new DomainError("FORBIDDEN","Acesso à Ouvidoria restrito.",403);
     if (input.type==="general" && input.sectorId) throw new DomainError("VALIDATION_ERROR","Relatório geral não aceita sectorId.",400);
     const filter={from:input.from,to:input.to,...(input.sectorId?{sectorId:input.sectorId}:{})};
