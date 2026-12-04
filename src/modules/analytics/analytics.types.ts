@@ -4,7 +4,7 @@ export interface AnalyticsFilter {
   sectorId?: number;
   sectorIds?: number[];
   shiftRangeId?: number;
-  shiftName?: "Madrugada" | "Dia" | "Noite";
+  shiftName?: string;
 }
 
 interface ScoreBucket {
@@ -58,6 +58,7 @@ export interface Dashboard {
   };
   nps: { responses: number; detractors: number; passives: number; promoters: number; value: number | null };
   shifts: { id: number; name: string; sector_id: number; completed: number; percentage: number | null }[];
+  shiftsByName: { name: string; completed: number; percentage: number | null; sectorIds: number[] }[];
   unclassifiedCompleted: number;
   questions: { question_id: number; question_version_id: number; is_nps: boolean; responses: number; skipped: number; mean: number | null }[];
   distribution: (ScoreBucket & { is_nps: boolean })[];

@@ -7,6 +7,7 @@ import { logPerformanceMeasurement } from "../../shared/logger.js";
 import { surveyEvent } from "../../shared/performance.js";
 import { SUBMISSION_EXTENSION_MS, SUBMISSION_INITIAL_MS } from "./submission-time.js";
 import type { SubmissionAnswerInput, SubmissionQuestion, SubmissionStart } from "./submission.service.js";
+import { SHIFT_PUBLICATION_LOCK_KEY } from "../shifts/shift-publication-lock.js";
 
 type DatabaseTimestamp = Date | string | number;
 export function timestampToMillis(value: DatabaseTimestamp): number {
@@ -123,6 +124,7 @@ export class PostgresSubmissionRepository implements SubmissionRepository {
     if (timestampToMillis(session.expiresAt!) < now.getTime()) throw new DomainError("SUBMISSION_EXPIRED", "Sessão expirada.", 410);
   }
   async createSessionSnapshot(input: SubmissionStart, expectedFormVersionId?: number) {
+    await this.measured("shift_publication_lock_wait", () => this.sql`select pg_advisory_xact_lock_shared(${SHIFT_PUBLICATION_LOCK_KEY})`);
     const shifts = await this.measured("shift_query", () => this.sql<{ versionId: number; rangeId: number }[]>`
       select v.id as "versionId", r.id as "rangeId"
       from shift_sheet_versions v

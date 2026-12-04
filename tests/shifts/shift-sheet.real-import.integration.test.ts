@@ -28,15 +28,20 @@ describeIntegration("importação CSV real da planilha de horários", () => {
       const csv = `\ufeffcodigo_setor;nome_setor;nome_turno;hora_inicio;hora_fim;dia_semana_iso\r\n${rows.join("\r\n")}\r\n`;
       const parsed = parseShiftSheet(new TextEncoder().encode(csv));
       expect(parsed.issues).toEqual([]);
-      const service = new ShiftSheetService(new PostgresShiftSheetRepository(sql), () => new Date("2026-02-01T00:00:00Z"));
-      const result = await service.import(new TextEncoder().encode(csv));
+      const [actor] = await sql<{ id: number }[]>`select id from users where deleted_at is null order by id limit 1`;
+      if (!actor) throw new Error("O banco local não possui usuário para o teste.");
+      const service = new ShiftSheetService(new PostgresShiftSheetRepository(sql), "test-shift-sheet-review-secret", () => new Date("2026-02-01T00:00:00Z"));
+      const file = new TextEncoder().encode(csv);
+      const reviewed = await service.review(file, actor.id);
+      expect(reviewed.valid).toBe(true);
+      const result = await service.import(file, actor.id, reviewed.baseVersionId, reviewed.reviewToken!);
       expect(result.versionId).toBeGreaterThan(0);
-      const persisted = await sql<{ versionId: number; format: number; current: boolean; count: number }[]>`
-        select v.id as "versionId", v.csv_format as format, v.is_current as current,
+      const persisted = await sql<{ versionId: number; format: number; current: boolean; count: number; publisherUserId: number }[]>`
+        select v.id as "versionId", v.csv_format as format, v.is_current as current, v.uploaded_by_user_id as "publisherUserId",
           (select count(*)::int from sector_shift_days d where d.shift_sheet_version_id = v.id) as count
         from shift_sheet_versions v where v.id = ${result.versionId}
       `;
-      expect(persisted).toEqual([{ versionId: result.versionId, format: 2, current: true, count: sectors.length * 7 }]);
+      expect(persisted).toEqual([{ versionId: result.versionId, format: 2, current: true, publisherUserId: actor.id, count: sectors.length * 7 }]);
       const targetRange = await sql<{ code: string; shiftName: string; startsAt: string; endsAt: string; day: number }[]>`
         select s.code, r.shift_name as "shiftName", to_char(r.starts_at, 'HH24:MI') as "startsAt",
           to_char(r.ends_at, 'HH24:MI') as "endsAt", r.day_of_week as day

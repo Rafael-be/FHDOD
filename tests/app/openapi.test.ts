@@ -1,5 +1,12 @@
 import { openapiDocument } from "../../src/docs/openapi.js";
 
+it("documents weekly shift review routes and the complete seven-day request", () => {
+  expect(openapiDocument.paths["/api/sectors/{id}/shifts"].get).toMatchObject({ security: [{ cookieAuth: [] }] });
+  expect(openapiDocument.paths["/api/sectors/{id}/shifts/validate"].post).toMatchObject({ security: [{ cookieAuth: [] }] });
+  expect(openapiDocument.paths["/api/sectors/{id}/shifts/versions/{versionId}"].get.responses["200"].description).toContain("changesFromPrevious");
+  expect(openapiDocument.components.schemas.WeeklyShiftInput.required).toEqual(["days"]);
+});
+
 describe("OpenAPI request contracts", () => {
   it("describes login fields with a non-production example", () => {
     const login = openapiDocument.paths["/api/auth/login"].post;

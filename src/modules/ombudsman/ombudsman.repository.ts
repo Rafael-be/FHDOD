@@ -1,6 +1,7 @@
 import type postgres from "postgres";
 import { DomainError } from "../../shared/core.js";
 import { hospitalShiftTime } from "../submissions/submission-time.js";
+import { SHIFT_PUBLICATION_LOCK_KEY } from "../shifts/shift-publication-lock.js";
 
 export const ticketTypes = ["complaint", "compliment", "suggestion_other"] as const;
 export const ticketStatuses = ["open", "read", "contact_attempt", "contact_failed", "resolved"] as const;
@@ -48,6 +49,7 @@ export class OmbudsmanRepository {
   }
   async create(input: TicketInput, now: Date): Promise<{ id: number; status: TicketStatus }> {
     return this.sql.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock_shared(${SHIFT_PUBLICATION_LOCK_KEY})`;
       const sector = await tx`select id from sectors where id=${input.sectorId} and deleted_at is null`;
       if (!sector.length) throw new DomainError("SECTOR_NOT_FOUND", "Setor inexistente ou inativo.", 404);
       const policy = await tx<{id:number}[]>`select v.id from content_page_versions v join content_pages p on p.id=v.page_id where p.slug='lgpd' and v.is_current=true and length(btrim(v.content))>0`;

@@ -18,6 +18,8 @@ import { HealthService } from "./modules/health/health.service.js";
 import { ContentRepository } from "./modules/content/content.repository.js";
 import { ContentService } from "./modules/content/content.service.js";
 import { PostgresShiftSheetRepository } from "./modules/shifts/shift-sheet.repository.js";
+import { PostgresWeeklyShiftRepository } from "./modules/shifts/weekly-shifts.repository.js";
+import { WeeklyShiftService } from "./modules/shifts/weekly-shifts.service.js";
 import { ShiftSheetService } from "./modules/shifts/shift-sheet.service.js";
 import { PostgresSubmissionRepository } from "./modules/submissions/submission.repository.js";
 import { SubmissionService } from "./modules/submissions/submission.service.js";
@@ -107,7 +109,8 @@ async function startServer(): Promise<void> {
     homeSurveyService: new HomeSurveyService(database.client, config.JWT_SECRET),
     tvWallService: new TvWallService(database.client, analytics),
     contentService: new ContentService(new ContentRepository(database.client)),
-    shiftSheetService: new ShiftSheetService(new PostgresShiftSheetRepository(database.client), clock.now.bind(clock)),
+    shiftSheetService: new ShiftSheetService(new PostgresShiftSheetRepository(database.client), config.JWT_SECRET, clock.now.bind(clock)),
+    weeklyShiftService: new WeeklyShiftService(new PostgresWeeklyShiftRepository(database.client)),
     submissionService: new SubmissionService(new PostgresSubmissionRepository(database.client, config.NODE_ENV === "development" && config.PERFORMANCE_MEASUREMENTS), clock, undefined, config.NODE_ENV === "development" && config.PERFORMANCE_MEASUREMENTS),
     formDraftService: new FormDraftService(database.client, cache),
     questionsService: new QuestionsService(new QuestionsRepository(database.client), cache),
