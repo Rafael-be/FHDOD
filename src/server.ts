@@ -109,7 +109,7 @@ async function startServer(): Promise<void> {
     homeSurveyService: new HomeSurveyService(database.client, config.JWT_SECRET),
     tvWallService: new TvWallService(database.client, analytics),
     contentService: new ContentService(new ContentRepository(database.client)),
-    shiftSheetService: new ShiftSheetService(new PostgresShiftSheetRepository(database.client), clock.now.bind(clock)),
+    shiftSheetService: new ShiftSheetService(new PostgresShiftSheetRepository(database.client), config.JWT_SECRET, clock.now.bind(clock)),
     weeklyShiftService: new WeeklyShiftService(new PostgresWeeklyShiftRepository(database.client)),
     submissionService: new SubmissionService(new PostgresSubmissionRepository(database.client, config.NODE_ENV === "development" && config.PERFORMANCE_MEASUREMENTS), clock, undefined, config.NODE_ENV === "development" && config.PERFORMANCE_MEASUREMENTS),
     formDraftService: new FormDraftService(database.client, cache),

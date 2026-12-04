@@ -2,11 +2,13 @@ import { analyticsPaths } from "./analytics.openapi.js";
 import { reportPaths } from "./reports.openapi.js";
 import { homeSurveyPaths } from "./home-surveys.openapi.js";
 import { weeklyShiftPaths, weeklyShiftSchemas } from "./weekly-shifts.openapi.js";
+import { csvShiftReviewPaths, csvShiftReviewSchemas, csvShiftUploadPost } from "./shift-sheet-review.openapi.js";
 
 export const openapiDocument = {
   openapi: "3.0.3", info: { title: "FHDOD API", version: "0.1.0", description: "Endpoints implementados nas Fases 1, 2 e 3." },
   components: { securitySchemes: { cookieAuth: { type: "apiKey", in: "cookie", name: "access_token", description: "Sessão HTTP-only. Operações mutáveis também exigem o cabeçalho x-csrf-token." } }, schemas: {
     ...weeklyShiftSchemas,
+    ...csvShiftReviewSchemas,
     SurveyAnswerInput: {
       type: "object", required: ["questionId", "questionVersionId", "status", "score"],
       properties: { questionId: {type:"integer",minimum:1}, questionVersionId: {type:"integer",minimum:1} },
@@ -47,6 +49,7 @@ export const openapiDocument = {
     ...reportPaths,
     ...homeSurveyPaths,
     ...weeklyShiftPaths,
+    ...csvShiftReviewPaths,
     "/api/public/ombudsman/tickets": { post: { summary: "Registra manifestação pública", description: "Exige aceite da política LGPD vigente. Setor ativo; turno e versão de horários podem ser nulos fora do expediente. Não depende da sessão de pesquisa.", requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["sectorId", "ticketType", "body", "policyAccepted"], properties: { sectorId: { type: "integer" }, ticketType: { type: "string", enum: ["complaint", "compliment", "suggestion_other"] }, body: { type: "string", maxLength: 300 }, phone: { type: "string", nullable: true, description: "Opcional; telefone brasileiro com DDD, aceita formatação comum e persiste somente dígitos." }, policyAccepted: { type: "boolean", enum: [true] }, acceptedPolicyVersionId: { type: "integer", description: "Opcional; se informado, deve ser a versão vigente da política LGPD." } } } } } }, responses: { "201": { description: "Somente id e status open; nenhum dado pessoal" }, "400": { description: "Dados ou consentimento inválidos" }, "404": { description: "Setor inexistente ou inativo" }, "429": { description: "Limite de solicitações" } } } },
     "/api/ombudsman/tickets": { get: { summary: "Lista manifestações", description: "Somente superusuário. Filtros: sectorId, ticketType, status, from, to, page, pageSize. Ordena por data decrescente e id decrescente.", security: [{ cookieAuth: [] }], responses: { "200": { description: "Página com items, page, pageSize e total" }, "401": { description: "Sessão necessária" }, "403": { description: "Sem permissão" } } } },
     "/api/ombudsman/tickets/{id}": { get: { summary: "Consulta manifestação", security: [{ cookieAuth: [] }], responses: { "200": { description: "Detalhes e classificação histórica" }, "404": { description: "Manifestação não encontrada" } } } },
@@ -84,7 +87,7 @@ export const openapiDocument = {
     "/api/sectors/{id}/reactivate": { post: { summary: "Reativa setor", security: [{ cookieAuth: [] }], responses: { "200": { description: "Setor reativado" } } } },
     "/api/shift-sheets": {
       get: { summary: "Baixa a planilha vigente (rota de compatibilidade)", security: [{ cookieAuth: [] }], responses: { "200": { description: "CSV UTF-8 com BOM" }, "403": { description: "Somente superusuário" }, "404": { description: "Sem versão vigente no novo formato" } } },
-      post: { summary: "Valida e importa planilha de horários", description: "CSV UTF-8 com BOM, separador ; e colunas codigo_setor;nome_setor;nome_turno;hora_inicio;hora_fim;dia_semana_iso. Cada setor ativo deve declarar os sete dias. Para dia fechado use FECHADO;00:00;00:00. SEM_TURNO indica funcionamento sem divisão formal. Faixas parciais são permitidas; o CSV não declara limites esperados do expediente.", security: [{ cookieAuth: [] }], parameters: [{ name: "x-csrf-token", in: "header", required: true, schema: { type: "string" } }], requestBody: { required: true, content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } } }, responses: { "201": { description: "Versão criada" }, "400": { description: "INVALID_SHIFT_SHEET com error.details: line, field, sectorCode e message" }, "403": { description: "Permissão ou CSRF inválido" }, "413": { description: "Arquivo excede 5 MB" } } },
+      post: csvShiftUploadPost,
     },
     "/api/shift-sheets/current/export": { get: { summary: "Exporta o CSV vigente reutilizável", security: [{ cookieAuth: [] }], responses: { "200": { description: "CSV UTF-8 com BOM para download" }, "403": { description: "Somente superusuário" }, "404": { description: "Sem versão vigente no novo formato" } } } },
     "/api/shift-sheets/template": { get: { summary: "Baixa modelo CSV com setores ativos e sete dias FECHADO", security: [{ cookieAuth: [] }], responses: { "200": { description: "Modelo CSV UTF-8 com BOM" }, "403": { description: "Somente superusuário" } } } },
