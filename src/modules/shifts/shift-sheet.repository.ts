@@ -1,6 +1,7 @@
 import type postgres from "postgres";
 import type { ParsedShiftSheet } from "./shift-sheet.parser.js";
 import type { ShiftSectorReference, ShiftSheetDownloadRow, ShiftSheetRepository } from "./shift-sheet.service.js";
+import { SHIFT_PUBLICATION_LOCK_KEY } from "./shift-publication-lock.js";
 
 export class PostgresShiftSheetRepository implements ShiftSheetRepository {
   constructor(private readonly sql: postgres.Sql) {}
@@ -9,7 +10,7 @@ export class PostgresShiftSheetRepository implements ShiftSheetRepository {
   }
   async transaction<T>(work: (repository: ShiftSheetRepository) => Promise<T>): Promise<T> {
     return this.sql.begin(async (tx) => {
-      await tx`select pg_advisory_xact_lock(72481561)`;
+      await tx`select pg_advisory_xact_lock(${SHIFT_PUBLICATION_LOCK_KEY})`;
       return work(new PostgresShiftSheetRepository(tx as unknown as postgres.Sql));
     }) as Promise<T>;
   }

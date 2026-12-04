@@ -33,6 +33,7 @@ export type ShiftWeek = {
 };
 
 export interface WeeklyShiftRepository {
+  transaction<T>(work: (repository: WeeklyShiftRepository) => Promise<T>): Promise<T>;
   sector(id: number): Promise<ShiftSector | null>;
   currentVersion(): Promise<ShiftVersion | null>;
   version(id: number): Promise<ShiftVersion | null>;
@@ -40,6 +41,8 @@ export interface WeeklyShiftRepository {
   days(sectorId: number, versionId: number): Promise<ShiftDayRecord[]>;
   ranges(sectorId: number, versionId: number): Promise<ShiftRangeRecord[]>;
   versions(page: number, pageSize: number): Promise<{ items: ShiftVersion[]; total: number }>;
+  incompleteSectors(versionId: number | null, editedSectorId: number): Promise<ShiftSector[]>;
+  publishVersion(sectorId: number, baseVersionId: number | null, input: ShiftWeekInput, actorUserId: number, changes: ShiftChanges): Promise<ShiftVersion>;
 }
 
 function time(minutes: number): string {
@@ -149,12 +152,35 @@ export class WeeklyShiftService {
       if (day.isClosed && day.ranges.length) issues.push({ dayOfWeek: day.dayOfWeek, field: "ranges", reason: "FECHADO deve ser a única linha do dia" });
       if (!day.isClosed && !day.ranges.length) issues.push({ dayOfWeek: day.dayOfWeek, field: "ranges", reason: "dia aberto exige ao menos um turno" });
       if (day.isClosed) rows.push({ sectorCode: current.sector.code, dayOfWeek: day.dayOfWeek, name: "FECHADO", startTime: "00:00", endTime: "00:00" });
-      else day.ranges.forEach((range, rangeIndex) => rows.push({ sectorCode: current.sector.code, dayOfWeek: day.dayOfWeek, name: range.name, startTime: range.startsAt, endTime: range.endsAt, rangeIndex }));
+      else day.ranges.forEach((range, rangeIndex) => {
+        if (range.name.trim() === "FECHADO") issues.push({ dayOfWeek: day.dayOfWeek, rangeIndex, field: "name", reason: "FECHADO deve ser marcado no dia, sem faixas" });
+        rows.push({ sectorCode: current.sector.code, dayOfWeek: day.dayOfWeek, name: range.name, startTime: range.startsAt, endTime: range.endsAt, rangeIndex });
+      });
     }
     const validated = validateShiftSchedule(rows, [current.sector.code]);
     issues.push(...validated.issues);
     const proposed = input.days.map(day => ({ ...day, ranges: day.ranges.map(range => ({ ...range, name: range.name.trim() })) }));
     return { valid: issues.length === 0, baseVersionId: current.version?.id ?? null, issues,
       changes: issues.length ? null : changes(current, proposed) };
+  }
+
+  async publish(sectorId: number, expectedVersionId: number | null, input: ShiftWeekInput, actorUserId: number) {
+    return this.repository.transaction(async repository => {
+      const service = new WeeklyShiftService(repository);
+      const current = await repository.currentVersion();
+      if ((current?.id ?? null) !== expectedVersionId)
+        throw new DomainError("SHIFT_VERSION_CONFLICT", "A versão vigente mudou. Recarregue o calendário antes de publicar.", 409,
+          { expectedVersionId, currentVersionId: current?.id ?? null, currentVersionNumber: current?.versionNumber ?? null });
+      const validation = await service.validate(sectorId, input);
+      if (!validation.valid) throw new DomainError("SHIFT_SCHEDULE_INVALID", "O calendário contém erros e não pode ser publicado.", 422, { issues: validation.issues });
+      const difference = validation.changes!;
+      if (current && Object.values(difference).every(items => items.length === 0))
+        return { published: false, version: current, changes: difference };
+      const incomplete = await repository.incompleteSectors(current?.id ?? null, sectorId);
+      if (incomplete.length) throw new DomainError("SHIFT_SHEET_INCOMPLETE", "Outros setores não têm calendário completo. Importe uma planilha completa antes de publicar.", 409,
+        { sectors: incomplete.map(sector => ({ id: sector.id, code: sector.code, name: sector.name })) });
+      const version = await repository.publishVersion(sectorId, current?.id ?? null, input, actorUserId, difference);
+      return { published: true, version, changes: difference };
+    });
   }
 }

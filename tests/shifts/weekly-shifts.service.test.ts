@@ -1,3 +1,4 @@
+import { jest } from "@jest/globals";
 import { WeeklyShiftService, type ShiftDayRecord, type ShiftRangeRecord, type ShiftVersion, type WeeklyShiftRepository } from "../../src/modules/shifts/weekly-shifts.service.js";
 
 const version: ShiftVersion = { id: 8, versionNumber: 8, isCurrent: true, publishedAt: "2026-12-03T12:00:00Z", csvFormat: 2, publisherUserId: 3, source: "csv" };
@@ -5,6 +6,7 @@ const monday: ShiftRangeRecord = { id: 42, dayOfWeek: 1, name: "Dia", startsAt: 
 const dayRows: ShiftDayRecord[] = [{ dayOfWeek: 1, isClosed: false }, ...Array.from({ length: 6 }, (_, index) => ({ dayOfWeek: index + 2, isClosed: true }))];
 function repository(overrides: Partial<WeeklyShiftRepository> = {}): WeeklyShiftRepository {
   return {
+    transaction: async work => work(repository(overrides)),
     sector: async id => id === 1 ? { id, code: "uti", name: "UTI", active: true } : null,
     currentVersion: async () => version,
     version: async id => id === version.id ? version : null,
@@ -12,6 +14,8 @@ function repository(overrides: Partial<WeeklyShiftRepository> = {}): WeeklyShift
     days: async () => dayRows,
     ranges: async () => [monday],
     versions: async () => ({ items: [version], total: 1 }),
+    incompleteSectors: async () => [],
+    publishVersion: async () => ({ ...version, id: 9, versionNumber: 9, source: "calendar" }),
     ...overrides,
   };
 }
@@ -91,5 +95,35 @@ describe("WeeklyShiftService", () => {
     }));
     const result = await service.versionDetail(1, 8);
     expect(result.changesFromPrevious).toMatchObject({ changed: [{ before: { startsAt: "06:00" }, after: { startsAt: "07:00" } }] });
+  });
+
+  it("publishes a valid changed week and passes the reviewed base and actor", async () => {
+    const publishVersion = jest.fn(async () => ({ ...version, id: 9, versionNumber: 9, source: "calendar" as const }));
+    const incompleteSectors = jest.fn(async () => []);
+    const result = await new WeeklyShiftService(repository({ publishVersion, incompleteSectors })).publish(1, 8, proposed(), 17);
+    expect(result).toMatchObject({ published: true, version: { id: 9 }, changes: { changed: [expect.any(Object)] } });
+    expect(incompleteSectors).toHaveBeenCalledWith(8, 1);
+    expect(publishVersion).toHaveBeenCalledWith(1, 8, proposed(), 17, expect.any(Object));
+  });
+
+  it("rejects stale, invalid and globally incomplete publication without writing", async () => {
+    const publishVersion = jest.fn(async () => version);
+    const service = new WeeklyShiftService(repository({ publishVersion }));
+    await expect(service.publish(1, 7, proposed(), 17)).rejects.toMatchObject({ code: "SHIFT_VERSION_CONFLICT", status: 409,
+      details: { expectedVersionId: 7, currentVersionId: 8, currentVersionNumber: 8 } });
+    await expect(service.publish(1, 8, { days: proposed().days.slice(0, 6) }, 17)).rejects.toMatchObject({ code: "SHIFT_SCHEDULE_INVALID", status: 422 });
+    await expect(new WeeklyShiftService(repository({ publishVersion, incompleteSectors: async () => [{ id: 2, code: "lab", name: "Laboratório", active: true }] }))
+      .publish(1, 8, proposed(), 17)).rejects.toMatchObject({ code: "SHIFT_SHEET_INCOMPLETE", details: { sectors: [{ id: 2, code: "lab" }] } });
+    expect(publishVersion).not.toHaveBeenCalled();
+  });
+
+  it("does not publish an unchanged week and supports the first publication", async () => {
+    const publishVersion = jest.fn(async () => ({ ...version, id: 9, versionNumber: 9, source: "calendar" as const }));
+    const same = proposed({ name: "Dia", startsAt: "06:00", endsAt: "12:00" });
+    expect(await new WeeklyShiftService(repository({ publishVersion })).publish(1, 8, same, 17)).toMatchObject({ published: false, version: { id: 8 } });
+    expect(publishVersion).not.toHaveBeenCalled();
+    expect(await new WeeklyShiftService(repository({ currentVersion: async () => null, days: async () => [], ranges: async () => [], publishVersion }))
+      .publish(1, null, proposed(), 17)).toMatchObject({ published: true, version: { id: 9 } });
+    expect(publishVersion).toHaveBeenCalledWith(1, null, proposed(), 17, expect.any(Object));
   });
 });
