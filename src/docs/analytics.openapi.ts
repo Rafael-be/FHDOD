@@ -4,7 +4,7 @@ const filters = [
   { in: "query", name: "sectorId", schema: id },
   { in: "query", name: "sectorIds", description: "Até 200 IDs separados por vírgula. Exclusivo com sectorId.", schema: { type: "string", example: "1,2" } },
   { in: "query", name: "shiftRangeId", schema: id },
-  { in: "query", name: "shiftName", description: "Nome do turno em todas as faixas históricas; exclusivo com shiftRangeId.", schema: { type: "string", enum: ["Madrugada", "Dia", "Noite"] } },
+  { in: "query", name: "shiftName", description: "Nome do turno, inclusive personalizado, em todas as faixas históricas; compara sem diferenciar maiúsculas/minúsculas e espaços externos. Exclusivo com shiftRangeId.", schema: { type: "string", minLength: 1, example: "Plantão Integrado" } },
 ];
 const cookie = [{ cookieAuth: [] }];
 const authErrors = { "401": { description: "UNAUTHENTICATED" }, "403": { description: "FORBIDDEN ou PASSWORD_CHANGE_REQUIRED" } };
@@ -26,7 +26,7 @@ export const analyticsPaths = {
   "/api/analytics/dashboard": { get: {
     summary: "Indicadores agregados por início da sessão no intervalo [from,to), até 366 dias",
     security: cookie, parameters: filters, responses: {
-      "200": { description: "data contém sessions, nps, questions, distribution, shifts, unclassifiedCompleted, daily, dailyAnswers, sectors, ombudsman e metadados. Ouvidoria é visível somente ao superusuário." },
+      "200": { description: "data contém sessions, nps, questions, distribution, shifts por ID histórico e shiftsByName (name, completed, percentage, sectorIds) agregado por nome em todas as versões, além de unclassifiedCompleted, daily, dailyAnswers, sectors, ombudsman e metadados. Percentuais são relativos aos turnos classificados no filtro; sem conclusões, são null. Ouvidoria é visível somente ao superusuário." },
       "400": invalid, ...authErrors,
     },
   } },

@@ -98,8 +98,9 @@ export class AnalyticsRepository {
         from submission_sessions s where started_at>=${filter.from}::text::timestamptz and started_at<${filter.to}::text::timestamptz
           and (${filter.sectorId ?? null}::int is null or s.sector_id=${filter.sectorId ?? null})
           and (${filter.shiftRangeId ?? null}::int is null or s.shift_range_id=${filter.shiftRangeId ?? null})
-          and (${shiftName}::text is null or s.shift_range_id in (
-            select r.id from sector_shift_ranges r where lower(btrim(r.shift_name))=lower(btrim(${shiftName}))))
+          and (${shiftName}::text is null or exists (
+            select 1 from sector_shift_ranges r where r.id=s.shift_range_id
+              and lower(btrim(r.shift_name))=lower(btrim(${shiftName}))))
           and (${scope === null} or s.sector_id=any(${scope ?? []}::int[]))
       ), raw_answers as (
         select s.id as session_id, s.sector_id, s.started_at, a.question_id, a.question_version_id, q.is_nps, a.status, a.score
@@ -188,23 +189,35 @@ export class AnalyticsRepository {
         where ${allowed === null} and occurred_at>=${filter.from}::timestamptz and occurred_at<${filter.to}::timestamptz
           and (${filter.sectorId ?? null}::int is null or t.sector_id=${filter.sectorId ?? null})
           and (${filter.shiftRangeId ?? null}::int is null or t.shift_range_id=${filter.shiftRangeId ?? null})
-          and (${filter.shiftName ?? null}::text is null or t.shift_range_id in (
-            select r.id from sector_shift_ranges r where lower(btrim(r.shift_name))=lower(btrim(${filter.shiftName ?? null}))))
+          and (${filter.shiftName ?? null}::text is null or exists (
+            select 1 from sector_shift_ranges r where r.id=t.shift_range_id
+              and lower(btrim(r.shift_name))=lower(btrim(${filter.shiftName ?? null}))))
           and (${scope === null} or t.sector_id=any(${scope ?? []}::int[]))
       ), shift_counts as (
         select shift_range_id, count(*) as completed from candidates where status='complete' group by shift_range_id
+      ), visible_range_ids as (
+        select r.id from sector_shift_ranges r
+        join shift_sheet_versions v on v.id=r.shift_sheet_version_id where v.is_current
+        union
+        select shift_range_id as id from shift_counts where shift_range_id is not null
       ), shift_rows as (
         select r.id, r.shift_name as name, r.sector_id, coalesce(c.completed,0) as completed
-        from sector_shift_ranges r join shift_sheet_versions v on v.id=r.shift_sheet_version_id
+        from visible_range_ids visible join sector_shift_ranges r on r.id=visible.id
         left join shift_counts c on c.shift_range_id=r.id
-        where (v.is_current or c.completed is not null)
-          and (${scope === null} or r.sector_id=any(${scope ?? []}::int[]))
+        where (${scope === null} or r.sector_id=any(${scope ?? []}::int[]))
           and (${filter.sectorId ?? null}::int is null or r.sector_id=${filter.sectorId ?? null})
           and (${filter.shiftRangeId ?? null}::int is null or r.id=${filter.shiftRangeId ?? null})
           and (${filter.shiftName ?? null}::text is null or lower(btrim(r.shift_name))=lower(btrim(${filter.shiftName ?? null})))
+      ), shift_names as (
+        select lower(btrim(name)) as normalized_name, (array_agg(btrim(name) order by id desc))[1] as name,
+          sum(completed) as completed, array_agg(distinct sector_id order by sector_id) as "sectorIds"
+        from shift_rows group by lower(btrim(name))
       ) select jsonb_build_object(
         'shifts',coalesce((select jsonb_agg(x order by id) from (
           select *,100.0*completed/nullif(sum(completed) over (),0) as percentage from shift_rows) x),'[]'::jsonb),
+        'shiftsByName',coalesce((select jsonb_agg(x order by lower(btrim(name))) from (
+          select name,completed,"sectorIds",
+            100.0*completed/nullif(sum(completed) over (),0) as percentage from shift_names) x),'[]'::jsonb),
         'unclassifiedCompleted',coalesce((select completed from shift_counts where shift_range_id is null),0),
         'sessions',(select jsonb_build_object('started',count(*),'complete',count(*) filter(where status='complete'),
           'incomplete',count(*) filter(where status='incomplete'),'closedIncomplete',count(*) filter(where status='incomplete' and ended_at is not null),
