@@ -7,6 +7,7 @@ import { listEffectiveQuestions } from "../questions/effective-question-resolver
 import { AdminRepository } from "../admin/admin.repository.js";
 import { sectorStatus } from "../admin/admin.service.js";
 import { publishedFormCache, type PublishedQuestion } from "./form-cache.js";
+import { withTransactionRetry } from "../../db/transaction-retry.js";
 
 export interface DraftItem {
   questionId: number | null;
@@ -31,9 +32,12 @@ function same(a: DraftItem[], b: DraftItem[]): boolean { return JSON.stringify(n
 export class FormDraftService {
   constructor(private readonly sql: postgres.Sql, private readonly cache?: Pick<QuestionsCache, "invalidateQuestions">) {}
 
-  private transaction<T>(work: (sql: postgres.Sql) => Promise<T>): Promise<T> {
+  private async transaction<T>(work: (sql: postgres.Sql) => Promise<T>): Promise<T> {
     if (typeof this.sql.begin !== "function") return work(this.sql);
-    return this.sql.begin((tx) => work(tx as unknown as postgres.Sql)) as Promise<T>;
+    return withTransactionRetry<T, postgres.Sql>(
+      (callback) => this.sql.begin((tx) => callback(tx as unknown as postgres.Sql)) as Promise<T>,
+      work,
+    );
   }
 
   private async authorize(sql: postgres.Sql, actor: AuthIdentity, sectorId: number): Promise<void> {
@@ -307,11 +311,40 @@ export class FormDraftService {
   async history(actor: AuthIdentity, sectorId: number) {
     await this.authorize(this.sql, actor, sectorId);
     const current = (await this.sql<{ id: number }[]>`select form_version_id as id from sector_current_forms where sector_id=${sectorId}`)[0]?.id;
-    const versions = await this.sql<{ id: number; versionNumber: number; publishedAt: string; questionCount: number }[]>`
-      select v.id,v.version_number as "versionNumber",v.published_at as "publishedAt",count(q.*)::int as "questionCount"
+    const versions = await this.sql<{ id: number; versionNumber: number; publishedAt: string; questionCount: number; favorite: boolean; favoriteAt: string | null }[]>`
+      select v.id,v.version_number as "versionNumber",v.published_at as "publishedAt",count(q.*)::int as "questionCount",
+        (f.form_version_id is not null) as favorite, f.created_at as "favoriteAt"
       from submission_form_versions v left join submission_form_questions q on q.form_version_id=v.id
-      where v.sector_id=${sectorId} group by v.id order by v.version_number desc`;
+      left join submission_form_version_favorites f on f.sector_id=v.sector_id and f.form_version_id=v.id
+      where v.sector_id=${sectorId} group by v.id,f.form_version_id,f.created_at
+      order by (f.form_version_id is not null) desc, f.created_at desc nulls last, v.version_number desc, v.id desc`;
     return versions.map((version) => ({ ...version, current: version.id === current }));
+  }
+
+  async favorite(actor: AuthIdentity, sectorId: number, versionId: number) {
+    return this.transaction(async (sql) => {
+      await this.authorize(sql, actor, sectorId);
+      await sql`select pg_advisory_xact_lock(912012, ${sectorId})`;
+      const version = await sql<{ id: number }[]>`select id from submission_form_versions where id=${versionId} and sector_id=${sectorId}`;
+      if (!version.length) throw new DomainError("FORM_VERSION_NOT_FOUND", "Versão não encontrada.", 404);
+      const existing = await sql`select 1 from submission_form_version_favorites where sector_id=${sectorId} and form_version_id=${versionId}`;
+      if (existing.length) return { favorite: true, versionId };
+      const count = await sql<{ count: number }[]>`select count(*)::int as count from submission_form_version_favorites where sector_id=${sectorId}`;
+      if ((count[0]?.count ?? 0) >= 3) throw new DomainError("FORM_VERSION_FAVORITE_LIMIT", "O setor já possui três versões favoritas.", 409);
+      await sql`insert into submission_form_version_favorites(sector_id,form_version_id) values (${sectorId},${versionId})`;
+      return { favorite: true, versionId };
+    });
+  }
+
+  async unfavorite(actor: AuthIdentity, sectorId: number, versionId: number) {
+    return this.transaction(async (sql) => {
+      await this.authorize(sql, actor, sectorId);
+      await sql`select pg_advisory_xact_lock(912012, ${sectorId})`;
+      const version = await sql<{ id: number }[]>`select id from submission_form_versions where id=${versionId} and sector_id=${sectorId}`;
+      if (!version.length) throw new DomainError("FORM_VERSION_NOT_FOUND", "Versão não encontrada.", 404);
+      await sql`delete from submission_form_version_favorites where sector_id=${sectorId} and form_version_id=${versionId}`;
+      return { favorite: false, versionId };
+    });
   }
 
   async version(actor: AuthIdentity, sectorId: number, versionId: number) {

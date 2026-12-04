@@ -26,11 +26,11 @@ integration("runtime RLS policies", () => {
           where schemaname = 'public' and policyname like 'fhdod_api_%'
           order by tablename, cmd
         `;
-        // Includes four report-job policies and three form-version-favorite policies.
+        // Includes report-job and form-version-favorite policies.
         expect(policies).toHaveLength(102);
         expect(policies.every((policy) => policy.roles.includes("fhdod_api"))).toBe(true);
         expect(policies.some((policy) => policy.cmd === "ALL" || (policy.cmd === "DELETE" &&
-          !["submission_form_drafts", "submission_form_draft_questions", "report_jobs", "submission_form_version_favorites"].includes(policy.tablename)))).toBe(false);
+          !["submission_form_drafts", "submission_form_draft_questions", "submission_form_version_favorites", "report_jobs"].includes(policy.tablename)))).toBe(false);
         expect(policies).toEqual(expect.arrayContaining([
           expect.objectContaining({ tablename: "submission_session_questions", cmd: "SELECT" }),
           expect.objectContaining({ tablename: "submission_answers", cmd: "SELECT" }),

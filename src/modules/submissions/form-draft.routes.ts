@@ -48,5 +48,11 @@ export function formDraftRoutes(service: FormDraftService, auth: AuthService): R
       res.json({ data: await service.restore(req.identity!, id.parse(req.params.sectorId), id.parse(req.params.versionId), body.expectedRevision) }); }
     catch (error) { next(error); }
   });
+  router.put("/sectors/:sectorId/form-versions/:versionId/favorite", csrf, async (req, res, next) => {
+    try { res.json({ data: await service.favorite(req.identity!, id.parse(req.params.sectorId), id.parse(req.params.versionId)) }); } catch (error) { next(error); }
+  });
+  router.delete("/sectors/:sectorId/form-versions/:versionId/favorite", csrf, async (req, res, next) => {
+    try { res.json({ data: await service.unfavorite(req.identity!, id.parse(req.params.sectorId), id.parse(req.params.versionId)) }); } catch (error) { next(error); }
+  });
   return router;
 }
