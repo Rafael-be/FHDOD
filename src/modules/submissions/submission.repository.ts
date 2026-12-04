@@ -18,6 +18,7 @@ export function timestampToIso(value: DatabaseTimestamp): string { return new Da
 
 export interface SubmissionRepository {
   transaction<T>(work: (repository: SubmissionRepository) => Promise<T>): Promise<T>;
+  publicSectors?(): Promise<{ id: number; name: string }[]>;
   currentForm?(sectorId: number): Promise<{ sectorName: string; formVersionId: number; questions: SubmissionQuestion[] }>;
   lockAttempt?(attemptId: string): Promise<void>;
   firstAttempt?(attemptId: string): Promise<{ sectorId: number; formVersionId: number; capabilityHash: Buffer; answer: { questionId: number; questionVersionId: number; status: string; score: number | null }; expiresAt: string; status: string } | null>;
@@ -44,6 +45,18 @@ export class PostgresSubmissionRepository implements SubmissionRepository {
   async capabilityHash(sessionId: string): Promise<Buffer | null> {
     const rows = await this.sql<{ hash: Buffer }[]>`select capability_hash as hash from submission_sessions where id=${sessionId}`;
     return rows[0]?.hash ?? null;
+  }
+  async publicSectors(): Promise<{ id: number; name: string }[]> {
+    return this.sql<{ id: number; name: string }[]>`
+      select s.id, s.name
+      from sectors s
+      join sector_current_forms c on c.sector_id=s.id and c.form_version_id is not null
+      where s.deleted_at is null
+        and (select count(*) from submission_form_questions q
+          where q.form_version_id=c.form_version_id and q.is_nps)=1
+        and exists (select 1 from submission_form_questions q
+          where q.form_version_id=c.form_version_id and q.question_kind='standard' and not q.is_nps)
+      order by lower(s.name), s.id`;
   }
   async lockAttempt(attemptId: string): Promise<void> {
     await this.sql`select pg_advisory_xact_lock(912011, hashtext(${attemptId}))`;

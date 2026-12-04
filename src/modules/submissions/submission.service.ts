@@ -18,6 +18,11 @@ export class SubmissionService {
   private readonly testCapabilities = new Map<string, string>();
   constructor(private readonly repository: SubmissionRepository, private readonly clock: Clock, private readonly hospitalTimeZone = HOSPITAL_TIME_ZONE, private readonly trace = false) {}
 
+  async publicSectors(): Promise<{ id: number; name: string }[]> {
+    if (!this.repository.publicSectors) throw new Error("Consulta p\\u00fablica de setores indispon\\u00edvel.");
+    return this.repository.publicSectors();
+  }
+
   async currentForm(sectorId: number) {
     surveyEvent("CURRENT_FORM_REQUEST", "submission.current_form");
     if (!this.repository.currentForm) throw new Error("Consulta de formulário vigente indisponível.");

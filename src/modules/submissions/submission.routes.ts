@@ -15,6 +15,15 @@ const firstAnswer = z.object({
 
 export function submissionRoutes(service: SubmissionService, limiter?: SecurityRateLimiter, limit = 180): Router {
   const router = Router();
+  const publicSectorListLimiter = limiter
+    ? rateLimitByIp(limiter, "public-sector-list", { limit, windowSeconds: 60 }, "SUBMISSION_RATE_LIMITED", "Muitas solicitações. Aguarde um momento.")
+    : undefined;
+  router.get("/public/sectors", publicSectorListLimiter ?? ((_request, _response, next) => next()), async (_request, response, next) => {
+    try {
+      const sectors = await service.publicSectors();
+      response.set("Cache-Control", "public, max-age=30, must-revalidate").status(200).json({ data: sectors.map(({ id, name }) => ({ id, name })) });
+    } catch (error) { next(error); }
+  });
   if (limiter) router.use("/public/sectors/:sectorId/current-form", rateLimitByIp(limiter, "current-form-public", { limit, windowSeconds: 60 }, "SUBMISSION_RATE_LIMITED", "Muitas solicitações. Aguarde um momento."));
   router.get("/public/sectors/:sectorId/current-form", async (request, response, next) => {
     try {
