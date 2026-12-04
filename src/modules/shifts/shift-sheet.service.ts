@@ -1,5 +1,6 @@
 import { DomainError } from "../../shared/core.js";
 import { parseShiftSheet, SHIFT_SHEET_HEADERS, type ParsedShiftSheet, type ShiftSheetIssue } from "./shift-sheet.parser.js";
+import { missingShiftDays } from "./shift-schedule.validation.js";
 
 export const MAX_SHIFT_SHEET_BYTES = 5 * 1024 * 1024;
 
@@ -33,9 +34,7 @@ export class ShiftSheetService {
       else if (sector.name !== row.nome_setor) warnings.push({ line: row.line, sectorCode: row.codigo_setor, reason: "nome do setor diverge do cadastro" });
     }
     const activeCodes = new Set(sectors.filter((sector) => sector.active).map((sector) => sector.code));
-    for (const code of activeCodes) for (let day = 1; day <= 7; day++) {
-      if (!parsed.rows.some((row) => row.codigo_setor === code && row.dayOfWeek === day)) issues.push({ sectorCode: code, field: "dia_semana_iso", reason: `dia ${day} sem funcionamento ou FECHADO explícito` });
-    }
+    issues.push(...missingShiftDays(parsed.rows.map(row => ({ sectorCode: row.codigo_setor, dayOfWeek: row.dayOfWeek })), [...activeCodes], "dia_semana_iso"));
     return { rows: parsed.rows, issues, warnings };
   }
 
