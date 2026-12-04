@@ -25,6 +25,8 @@ import { contentRoutes } from "./modules/content/content.routes.js";
 import { performanceRequestLogger } from "./shared/performance.js";
 import type { ShiftSheetService } from "./modules/shifts/shift-sheet.service.js";
 import { shiftSheetRoutes } from "./modules/shifts/shift-sheet.routes.js";
+import type { WeeklyShiftService } from "./modules/shifts/weekly-shifts.service.js";
+import { weeklyShiftRoutes } from "./modules/shifts/weekly-shifts.routes.js";
 import type { SubmissionService } from "./modules/submissions/submission.service.js";
 import { submissionRoutes } from "./modules/submissions/submission.routes.js";
 import { submissionAnswerRoutes } from "./modules/submissions/submission.answer.routes.js";
@@ -52,6 +54,7 @@ export interface AppDependencies {
   healthService?: HealthService;
   contentService?: ContentService;
   shiftSheetService?: ShiftSheetService;
+  weeklyShiftService?: WeeklyShiftService;
   submissionService?: SubmissionService;
   formDraftService?: FormDraftService;
   questionsService?: QuestionsService;
@@ -93,6 +96,7 @@ export function createApp(config: AppConfig, dependencies: AppDependencies) {
     healthService,
     contentService,
     shiftSheetService,
+    weeklyShiftService,
     submissionService,
     formDraftService,
     questionsService,
@@ -131,6 +135,7 @@ export function createApp(config: AppConfig, dependencies: AppDependencies) {
     app.use("/api", adminMiddleware, adminRoutes(adminService, authService));
   }
   if (shiftSheetService) app.use("/api", shiftSheetRoutes(shiftSheetService, authService));
+  if (weeklyShiftService) app.use("/api", weeklyShiftRoutes(weeklyShiftService, authService));
   if (auditService) app.use("/api", auditRoutes(auditService));
   if (questionsService) app.use("/api", questionsRoutes(questionsService, authService));
   if (formDraftService) app.use("/api", formDraftRoutes(formDraftService, authService));
