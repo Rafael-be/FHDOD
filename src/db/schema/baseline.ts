@@ -909,3 +909,18 @@ export const submissionFormVersionFavorites = pgTable("submission_form_version_f
 	pgPolicy("fhdod_api_form_version_favorites_insert", { as: "permissive", for: "insert", to: ["fhdod_api"], withCheck: sql`true` }),
 	pgPolicy("fhdod_api_form_version_favorites_delete", { as: "permissive", for: "delete", to: ["fhdod_api"], using: sql`true` }),
 ]).enableRLS();
+
+export const ombudsmanTicketComments = pgTable("ombudsman_ticket_comments", {
+  id: integer().primaryKey().generatedByDefaultAsIdentity({ name: "ombudsman_ticket_comments_id_seq", startWith: 1, increment: 1, minValue: 1, maxValue: 2147483647, cache: 1 }),
+  ticketId: integer("ticket_id").notNull(),
+  authorUserId: integer("author_user_id").notNull(),
+  body: varchar({ length: 2000 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+  index("ombudsman_ticket_comments_ticket_created_idx").using("btree", table.ticketId.asc().nullsLast().op("int4_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops"), table.id.asc().nullsLast().op("int4_ops")),
+  foreignKey({ columns: [table.ticketId], foreignColumns: [ombudsmanTickets.id], name: "ombudsman_ticket_comments_ticket_id_fkey" }).onDelete("cascade"),
+  foreignKey({ columns: [table.authorUserId], foreignColumns: [users.id], name: "ombudsman_ticket_comments_author_user_id_fkey" }).onDelete("restrict"),
+  check("ombudsman_ticket_comments_body_check", sql`length(btrim(body)) > 0`),
+  pgPolicy("fhdod_api_ombudsman_comments_select", { as: "permissive", for: "select", to: ["fhdod_api"], using: sql`true` }),
+  pgPolicy("fhdod_api_ombudsman_comments_insert", { as: "permissive", for: "insert", to: ["fhdod_api"], withCheck: sql`true` }),
+]).enableRLS();

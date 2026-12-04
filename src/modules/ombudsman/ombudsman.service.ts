@@ -13,6 +13,8 @@ export class OmbudsmanService {
   create(input:TicketInput) { return this.repository.create(input,this.clock.now()); }
   private authorize(actor:AuthIdentity) { if(actor.role!=="superuser") throw new DomainError("FORBIDDEN","Acesso à Ouvidoria não permitido.",403); }
   list(actor:AuthIdentity,filters:TicketFilters) { this.authorize(actor); return this.repository.list(filters); }
+  async comments(actor:AuthIdentity,id:number,pagination:{page:number;pageSize:number}) { this.authorize(actor); if(!await this.repository.get(id)) throw new DomainError("TICKET_NOT_FOUND","Manifestação não encontrada.",404); return this.repository.comments(id,pagination.page,pagination.pageSize); }
+  async addComment(actor:AuthIdentity,id:number,body:string) { this.authorize(actor); if(!await this.repository.get(id)) throw new DomainError("TICKET_NOT_FOUND","Manifestação não encontrada.",404); return this.repository.addComment(id,actor.userId,body); }
   async get(actor:AuthIdentity,id:number) { this.authorize(actor); const ticket=await this.repository.get(id); if(!ticket) throw new DomainError("TICKET_NOT_FOUND","Manifestação não encontrada.",404); return ticket; }
   updateStatus(actor:AuthIdentity,id:number,status:TicketStatus) { this.authorize(actor); return this.repository.updateStatus(id,status,actor.userId); }
   notifications(actor: AuthIdentity) { this.authorize(actor); return this.repository.notificationState(actor.userId); }

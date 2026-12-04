@@ -8,7 +8,7 @@ export const ticketStatuses = ["open", "read", "contact_attempt", "contact_faile
 export type TicketType = typeof ticketTypes[number];
 export type TicketStatus = typeof ticketStatuses[number];
 export interface TicketInput { sectorId: number; ticketType: TicketType; body: string; phone?: string; acceptedPolicyVersionId?: number; }
-export interface TicketFilters { sectorId?: number; ticketType?: TicketType; status?: TicketStatus; from?: string; to?: string; page: number; pageSize: number; }
+export interface TicketFilters { sectorId?: number; ticketType?: TicketType; status?: TicketStatus; view?: "recent" | "all" | "open" | "in_progress" | "resolved"; from?: string; to?: string; page: number; pageSize: number; }
 
 export function canTransitionTicket(from: string, to: TicketStatus, hasPhone: boolean): boolean {
   if ((to === "contact_attempt" || to === "contact_failed") && !hasPhone) return false;
@@ -78,12 +78,27 @@ export class OmbudsmanRepository {
   }
   async list(filters: TicketFilters) {
     const offset=(filters.page-1)*filters.pageSize;
-    const criteria=this.sql`where (${filters.sectorId ?? null}::integer is null or sector_id=${filters.sectorId ?? null}) and (${filters.ticketType ?? null}::ombudsman_ticket_type is null or ticket_type=${filters.ticketType ?? null}) and (${filters.status ?? null}::ombudsman_ticket_status is null or status=${filters.status ?? null}) and (${filters.from ?? null}::timestamptz is null or created_at>=${filters.from ?? null}::timestamptz) and (${filters.to ?? null}::timestamptz is null or created_at<=${filters.to ?? null}::timestamptz)`;
-    const items=await this.sql`select id,sector_id as "sectorId",shift_sheet_version_id as "shiftSheetVersionId",shift_range_id as "shiftRangeId",occurred_at as "occurredAt",ticket_type as "ticketType",status,body,phone_normalized as phone,created_at as "createdAt",updated_at as "updatedAt" from ombudsman_tickets ${criteria} order by created_at desc,id desc limit ${filters.pageSize} offset ${offset}`;
-    const count=await this.sql<{ total: number }[]>`select count(*)::int as total from ombudsman_tickets ${criteria}`;
+    const criteria=this.sql`where (${filters.sectorId ?? null}::integer is null or t.sector_id=${filters.sectorId ?? null}) and (${filters.ticketType ?? null}::ombudsman_ticket_type is null or t.ticket_type=${filters.ticketType ?? null}) and (${filters.status ?? null}::ombudsman_ticket_status is null or t.status=${filters.status ?? null}) and (${filters.from ?? null}::timestamptz is null or t.created_at>=${filters.from ?? null}::timestamptz) and (${filters.to ?? null}::timestamptz is null or t.created_at<=${filters.to ?? null}::timestamptz)
+      and (${filters.view ?? null}::text is distinct from 'recent' or t.created_at>=now()-interval '7 days')
+      and (${filters.view ?? null}::text is distinct from 'open' or t.status='open')
+      and (${filters.view ?? null}::text is distinct from 'in_progress' or t.status in ('read','contact_attempt','contact_failed'))
+      and (${filters.view ?? null}::text is distinct from 'resolved' or t.status='resolved')`;
+    const items=await this.sql`select t.id,t.sector_id as "sectorId",s.name as "sectorName",t.shift_sheet_version_id as "shiftSheetVersionId",t.shift_range_id as "shiftRangeId",t.occurred_at as "occurredAt",t.ticket_type as "ticketType",t.status,t.body,t.phone_normalized as phone,t.created_at as "createdAt",t.updated_at as "updatedAt" from ombudsman_tickets t join sectors s on s.id=t.sector_id ${criteria} order by t.created_at desc,t.id desc limit ${filters.pageSize} offset ${offset}`;
+    const count=await this.sql<{ total: number }[]>`select count(*)::int as total from ombudsman_tickets t ${criteria}`;
     return { items,page:filters.page,pageSize:filters.pageSize,total:count[0]!.total };
   }
-  async get(id:number) { return (await this.sql`select id,sector_id as "sectorId",shift_sheet_version_id as "shiftSheetVersionId",shift_range_id as "shiftRangeId",occurred_at as "occurredAt",ticket_type as "ticketType",status,body,phone_normalized as phone,accepted_policy_version_id as "acceptedPolicyVersionId",policy_accepted_at as "policyAcceptedAt",created_at as "createdAt",updated_at as "updatedAt" from ombudsman_tickets where id=${id}`)[0] ?? null; }
+  async get(id:number) { return (await this.sql`select t.id,t.sector_id as "sectorId",s.name as "sectorName",t.shift_sheet_version_id as "shiftSheetVersionId",t.shift_range_id as "shiftRangeId",t.occurred_at as "occurredAt",t.ticket_type as "ticketType",t.status,t.body,t.phone_normalized as phone,t.accepted_policy_version_id as "acceptedPolicyVersionId",t.policy_accepted_at as "policyAcceptedAt",t.created_at as "createdAt",t.updated_at as "updatedAt" from ombudsman_tickets t join sectors s on s.id=t.sector_id where t.id=${id}`)[0] ?? null; }
+  async comments(id:number,page:number,pageSize:number) {
+    const offset=(page-1)*pageSize;
+    const items=await this.sql`select c.id,c.ticket_id as "ticketId",c.body,c.created_at as "createdAt",u.id as "authorId",u.full_name as "authorName" from ombudsman_ticket_comments c join users u on u.id=c.author_user_id where c.ticket_id=${id} order by c.created_at asc,c.id asc limit ${pageSize} offset ${offset}`;
+    const [count]=await this.sql<{total:number}[]>`select count(*)::int as total from ombudsman_ticket_comments where ticket_id=${id}`;
+    return {items,page,pageSize,total:count!.total};
+  }
+  async addComment(id:number,authorId:number,body:string) {
+    const [row]=await this.sql`insert into ombudsman_ticket_comments(ticket_id,author_user_id,body) values (${id},${authorId},${body}) returning id,ticket_id as "ticketId",body,created_at as "createdAt"`;
+    const [author]=await this.sql<{name:string}[]>`select full_name as name from users where id=${authorId}`;
+    return {...row,authorId,authorName:author!.name};
+  }
   async updateStatus(id:number,status:TicketStatus,actorId:number) {
     return this.sql.begin(async tx => {
       const previous=(await tx<{status:string;phone:string|null}[]>`select status,phone_normalized as phone from ombudsman_tickets where id=${id} for update`)[0];
