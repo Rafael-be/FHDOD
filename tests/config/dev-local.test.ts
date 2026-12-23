@@ -6,6 +6,7 @@ it.each([
   'DATABASE_URL=private-test-value',
   'DATABASE_URL=postgres://fhdod_api:private-test-value@remote.example/fhdod_test\nDATABASE_URL_MIGRATIONS=postgres://admin@127.0.0.1:55440/fhdod_test',
   'DATABASE_URL=postgres://admin@127.0.0.1:55440/fhdod_test\nDATABASE_URL_MIGRATIONS=postgres://admin@127.0.0.1:55440/fhdod_test',
+  'DATABASE_URL=postgres://fhdod_api:private-test-value@127.0.0.1:55440/fhdod_reference\nDATABASE_URL_MIGRATIONS=postgres://admin@127.0.0.1:55440/fhdod_reference\nDATABASE_URL_TEST=postgres://admin@127.0.0.1:55440/fhdod_test\nLOCAL_DATABASE_URL=postgres://admin@127.0.0.1:55440/fhdod_test',
 ])('refuses unsafe development destinations before starting HTTP',configuration=>{
   const cwd=mkdtempSync(join(tmpdir(),'fhdod-dev-guard-'));
   try{writeFileSync(join(cwd,'.env.development.local'),configuration);

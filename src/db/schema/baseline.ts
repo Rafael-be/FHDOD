@@ -366,7 +366,7 @@ export const submissionSessions = pgTable("submission_sessions", {
 	unique("submission_session_form_pair_uq").on(table.id, table.formVersionId),
 	check("submission_sessions_refresh_count_check", sql`refresh_count BETWEEN 0 AND 3`),
 	foreignKey({
-			columns: [table.sectorId, table.shiftSheetVersionId, table.shiftRangeId],
+			columns: [table.shiftRangeId, table.shiftSheetVersionId, table.sectorId],
 			foreignColumns: [sectorShiftRanges.id, sectorShiftRanges.shiftSheetVersionId, sectorShiftRanges.sectorId],
 			name: "submission_session_shift_fk"
 		}).onDelete("restrict"),
@@ -532,7 +532,7 @@ export const ombudsmanTickets = pgTable("ombudsman_tickets", {
 			name: "ombudsman_tickets_accepted_policy_version_id_fkey"
 		}).onDelete("restrict"),
 	foreignKey({
-			columns: [table.sectorId, table.shiftSheetVersionId, table.shiftRangeId],
+			columns: [table.shiftRangeId, table.shiftSheetVersionId, table.sectorId],
 			foreignColumns: [sectorShiftRanges.id, sectorShiftRanges.shiftSheetVersionId, sectorShiftRanges.sectorId],
 			name: "ombudsman_ticket_shift_fk"
 		}).onDelete("restrict"),
@@ -885,4 +885,42 @@ export const hourlyAnswerSummaries = pgTable("hourly_answer_summaries", {
 			name: "hourly_answer_summary_version_fk"
 		}).onDelete("restrict"),
 	primaryKey({ columns: [table.hourBucket, table.sectorId, table.shiftRangeId, table.questionId, table.questionVersionId], name: "hourly_answer_summaries_pkey"}),
+]).enableRLS();
+
+export const tvWallConfiguration = pgTable("tv_wall_configuration", {
+  id: integer().primaryKey(),
+  settings: jsonb().notNull(),
+}, table => [
+  check("tv_wall_configuration_id_check", sql`${table.id} = 1`),
+  check("tv_wall_configuration_settings_check", sql`jsonb_typeof(${table.settings}) = 'object'`),
+  pgPolicy("fhdod_api_tv_wall_select", { for: "select", to: ["fhdod_api"], using: sql`id = 1` }),
+  pgPolicy("fhdod_api_tv_wall_update", { for: "update", to: ["fhdod_api"], using: sql`id = 1`, withCheck: sql`id = 1` }),
+]).enableRLS();
+
+export const submissionFormVersionFavorites = pgTable("submission_form_version_favorites", {
+	sectorId: integer("sector_id").notNull(),
+	formVersionId: integer("form_version_id").notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	primaryKey({ columns: [table.sectorId, table.formVersionId] }),
+	foreignKey({ columns: [table.sectorId, table.formVersionId], foreignColumns: [submissionFormVersions.sectorId, submissionFormVersions.id], name: "submission_form_version_favorites_form_sector_fk" }).onDelete("cascade"),
+	index("submission_form_version_favorites_sector_created_idx").on(table.sectorId, table.createdAt.desc()),
+	pgPolicy("fhdod_api_form_version_favorites_select", { as: "permissive", for: "select", to: ["fhdod_api"], using: sql`true` }),
+	pgPolicy("fhdod_api_form_version_favorites_insert", { as: "permissive", for: "insert", to: ["fhdod_api"], withCheck: sql`true` }),
+	pgPolicy("fhdod_api_form_version_favorites_delete", { as: "permissive", for: "delete", to: ["fhdod_api"], using: sql`true` }),
+]).enableRLS();
+
+export const ombudsmanTicketComments = pgTable("ombudsman_ticket_comments", {
+  id: integer().primaryKey().generatedByDefaultAsIdentity({ name: "ombudsman_ticket_comments_id_seq", startWith: 1, increment: 1, minValue: 1, maxValue: 2147483647, cache: 1 }),
+  ticketId: integer("ticket_id").notNull(),
+  authorUserId: integer("author_user_id").notNull(),
+  body: varchar({ length: 2000 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+  index("ombudsman_ticket_comments_ticket_created_idx").using("btree", table.ticketId.asc().nullsLast().op("int4_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops"), table.id.asc().nullsLast().op("int4_ops")),
+  foreignKey({ columns: [table.ticketId], foreignColumns: [ombudsmanTickets.id], name: "ombudsman_ticket_comments_ticket_id_fkey" }).onDelete("cascade"),
+  foreignKey({ columns: [table.authorUserId], foreignColumns: [users.id], name: "ombudsman_ticket_comments_author_user_id_fkey" }).onDelete("restrict"),
+  check("ombudsman_ticket_comments_body_check", sql`length(btrim(body)) > 0`),
+  pgPolicy("fhdod_api_ombudsman_comments_select", { as: "permissive", for: "select", to: ["fhdod_api"], using: sql`true` }),
+  pgPolicy("fhdod_api_ombudsman_comments_insert", { as: "permissive", for: "insert", to: ["fhdod_api"], withCheck: sql`true` }),
 ]).enableRLS();

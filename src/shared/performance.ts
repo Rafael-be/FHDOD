@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
-import { logPerformanceMeasurement } from "./logger.js";
+import { logPerformanceMeasurement, safeRequestOperation } from "./logger.js";
 
 const requestMetrics = new AsyncLocalStorage<{ queryCount: number; correlationId: string; startedAt: bigint }>();
 export function recordDatabaseQuery(): void { const metrics=requestMetrics.getStore(); if(metrics) metrics.queryCount++; }
@@ -37,7 +37,7 @@ export function performanceRequestLogger(enabled: boolean) {
       const startedAt = process.hrtime.bigint();
       const metrics={queryCount:0,correlationId:randomUUID(),startedAt};
       response.once("finish", () => {
-        process.stdout.write(JSON.stringify({level:"info",event:"performance.request",correlationId:metrics.correlationId,operation:request.method+" "+request.path,status:response.statusCode,durationMs:Number(elapsedMs(startedAt).toFixed(2)),queryCount:metrics.queryCount})+"\n");
+        process.stdout.write(JSON.stringify({level:"info",event:"performance.request",correlationId:metrics.correlationId,operation:safeRequestOperation(request),status:response.statusCode,durationMs:Number(elapsedMs(startedAt).toFixed(2)),queryCount:metrics.queryCount})+"\n");
       });
       requestMetrics.run(metrics,next);
       return;

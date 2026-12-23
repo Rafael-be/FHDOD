@@ -124,6 +124,7 @@ npm run typecheck
 npm run lint
 npm run build
 npm test
+npm run test:local
 ```
 
 Integrações PostgreSQL só executam com `POSTGRES_INTEGRATION_TESTS=true`.
@@ -131,12 +132,23 @@ O setup global então exige `LOCAL_DATABASE_URL` e `DATABASE_URL` no mesmo
 endpoint loopback, banco descartável `fhdod_test`, runtime `fhdod_api` e o
 marcador documentado em [docs/bootstrap.md](docs/bootstrap.md). Sem opt-in,
 somente testes que não dependem de PostgreSQL são executados.
+`npm run test:local` usa `.env.development.local`, confirma o marcador de
+`fhdod_test`, seleciona esse banco para o runtime da suíte e carrega os dados
+estáticos de referência ausentes em clones criados somente com o schema. O
+servidor de desenvolvimento continua apontando para `fhdod_dev`.
 
 ## Demonstração, indicadores e Postman
 
-O comando separado `npm run seed:demo` exige conexão administrativa loopback explícita em `LOCAL_DEMO_DATABASE_URL`, banco `fhdod_test` com marcador descartável e senhas em `DEMO_ADMIN_PASSWORD`/`DEMO_MANAGER_PASSWORD`. Não utiliza o `.env` para escolher destino e não sobrescreve contas existentes fora da fixture. Veja [o manual local do Postman](postman/README.md).
+O comando separado `npm run seed:demo` exige conexão administrativa loopback explícita em `LOCAL_DEMO_DATABASE_URL`, banco `fhdod_dev` local ou `fhdod_test` com marcador descartável, ledger completo e senhas em `DEMO_ADMIN_PASSWORD`/`DEMO_MANAGER_PASSWORD`. Não utiliza o `.env` para escolher destino, preserva contas existentes fora da fixture e encerra sem alterações quando a fixture já existe. Veja [o manual local do Postman](postman/README.md).
 
 O novo endpoint de agregados é `GET /api/analytics/dashboard`. Fórmulas, filtros, autorização e limites estão em [analytics](docs/analytics.md). A migration 0017 acrescenta somente leitura do histórico legado para a role runtime; deve seguir as migrations anteriores pelo comando oficial.
+
+## Segurança das migrations
+
+O mecanismo exige arquivos SQL em LF, valida o prefixo histórico antes de
+qualquer DDL e coordena execuções com advisory lock. Use `npm run migrate:check`
+para uma verificação somente leitura. O procedimento Windows/Supabase está em
+[docs/migration-safety.md](docs/migration-safety.md).
 
 ## Desenvolvimento local seguro e prontidão do schema
 
