@@ -7,6 +7,7 @@ import { logPerformanceMeasurement } from "../../shared/logger.js";
 import { surveyEvent } from "../../shared/performance.js";
 import { SUBMISSION_EXTENSION_MS, SUBMISSION_INITIAL_MS } from "./submission-time.js";
 import type { SubmissionAnswerInput, SubmissionQuestion, SubmissionStart } from "./submission.service.js";
+import { SHIFT_PUBLICATION_LOCK_KEY } from "../shifts/shift-publication-lock.js";
 
 type DatabaseTimestamp = Date | string | number;
 export function timestampToMillis(value: DatabaseTimestamp): number {
@@ -18,6 +19,7 @@ export function timestampToIso(value: DatabaseTimestamp): string { return new Da
 
 export interface SubmissionRepository {
   transaction<T>(work: (repository: SubmissionRepository) => Promise<T>): Promise<T>;
+  publicSectors?(): Promise<{ id: number; name: string }[]>;
   currentForm?(sectorId: number): Promise<{ sectorName: string; formVersionId: number; questions: SubmissionQuestion[] }>;
   lockAttempt?(attemptId: string): Promise<void>;
   firstAttempt?(attemptId: string): Promise<{ sectorId: number; formVersionId: number; capabilityHash: Buffer; answer: { questionId: number; questionVersionId: number; status: string; score: number | null }; expiresAt: string; status: string } | null>;
@@ -26,7 +28,7 @@ export interface SubmissionRepository {
   saveAnswer(sessionId: string, input: SubmissionAnswerInput, now: Date, first?: boolean, confirmedAt?: () => Date): Promise<{ sessionId: string; status: "incomplete" | "complete"; answered: boolean; expiresAt: string; replayed?: boolean }>;
   endSession(sessionId: string, now: Date, confirmedAt?: () => Date): Promise<{ sectorId: number }>;
   refreshSession?(sessionId: string, now: Date, confirmedAt?: () => Date): Promise<{ expiresAt: string; refreshesUsed: number; refreshesRemaining: number }>;
-  closeSession?(sessionId: string, now: Date, confirmedAt?: () => Date): Promise<{ sessionId: string; status: "closed" }>;
+  closeSession?(sessionId: string, now: Date, confirmedAt?: () => Date, reached?: { questionId: number; questionVersionId: number }): Promise<{ sessionId: string; status: "closed" }>;
   reconcileExpired?(now: Date): Promise<number>;
   expireSession?(sessionId: string, now: Date): Promise<boolean>;
 }
@@ -44,6 +46,18 @@ export class PostgresSubmissionRepository implements SubmissionRepository {
   async capabilityHash(sessionId: string): Promise<Buffer | null> {
     const rows = await this.sql<{ hash: Buffer }[]>`select capability_hash as hash from submission_sessions where id=${sessionId}`;
     return rows[0]?.hash ?? null;
+  }
+  async publicSectors(): Promise<{ id: number; name: string }[]> {
+    return this.sql<{ id: number; name: string }[]>`
+      select s.id, s.name
+      from sectors s
+      join sector_current_forms c on c.sector_id=s.id and c.form_version_id is not null
+      where s.deleted_at is null
+        and (select count(*) from submission_form_questions q
+          where q.form_version_id=c.form_version_id and q.is_nps)=1
+        and exists (select 1 from submission_form_questions q
+          where q.form_version_id=c.form_version_id and q.question_kind='standard' and not q.is_nps)
+      order by lower(s.name), s.id`;
   }
   async lockAttempt(attemptId: string): Promise<void> {
     await this.sql`select pg_advisory_xact_lock(912011, hashtext(${attemptId}))`;
@@ -110,6 +124,7 @@ export class PostgresSubmissionRepository implements SubmissionRepository {
     if (timestampToMillis(session.expiresAt!) < now.getTime()) throw new DomainError("SUBMISSION_EXPIRED", "Sessão expirada.", 410);
   }
   async createSessionSnapshot(input: SubmissionStart, expectedFormVersionId?: number) {
+    await this.measured("shift_publication_lock_wait", () => this.sql`select pg_advisory_xact_lock_shared(${SHIFT_PUBLICATION_LOCK_KEY})`);
     const shifts = await this.measured("shift_query", () => this.sql<{ versionId: number; rangeId: number }[]>`
       select v.id as "versionId", r.id as "rangeId"
       from shift_sheet_versions v
@@ -202,7 +217,22 @@ export class PostgresSubmissionRepository implements SubmissionRepository {
     await this.sql`update submission_sessions set refresh_count=${refreshesUsed}, expires_at=${expiresAt}, last_activity_at=${now.toISOString()} where id=${sessionId}`;
     return { expiresAt, refreshesUsed, refreshesRemaining: 3 - refreshesUsed };
   }
-  async closeSession(sessionId: string, now: Date, confirmedAt?: () => Date) {
+  private async lastReached(sessionId: string, formVersionId: number, reached?: { questionId: number; questionVersionId: number }) {
+    if (reached) {
+      const [question] = await this.sql`select 1 from submission_form_questions
+        where form_version_id=${formVersionId} and question_id=${reached.questionId}
+          and question_version_id=${reached.questionVersionId}`;
+      if (!question) throw new DomainError("SUBMISSION_QUESTION_INVALID", "Pergunta fora do formulário da sessão.", 400);
+      return reached;
+    }
+    const [answer] = await this.sql<{ questionId: number; questionVersionId: number }[]>`
+      select a.question_id as "questionId", a.question_version_id as "questionVersionId"
+      from submission_form_answers a join submission_form_questions q
+        on q.form_version_id=a.form_version_id and q.question_id=a.question_id
+      where a.session_id=${sessionId} order by q.position desc limit 1`;
+    return answer;
+  }
+  async closeSession(sessionId: string, now: Date, confirmedAt?: () => Date, reached?: { questionId: number; questionVersionId: number }) {
     const session = await this.lockSession(sessionId);
     if (session.status === "complete")
       throw new DomainError("SUBMISSION_COMPLETED", "Sessão já concluída.", 409);
@@ -211,24 +241,40 @@ export class PostgresSubmissionRepository implements SubmissionRepository {
     const effectiveEnd = session.endedAt ?? now;
     if (timestampToMillis(effectiveEnd) > timestampToMillis(session.expiresAt!))
       throw new DomainError("SUBMISSION_EXPIRED", "Sessão expirada.", 410);
-    if (!session.endedAt) await this.sql`update submission_sessions set ended_at=${now.toISOString()} where id=${sessionId}`;
+    if (!session.endedAt) {
+      const last = await this.lastReached(sessionId, session.formVersionId!, reached);
+      await this.sql`update submission_sessions set ended_at=${now.toISOString()},end_reason='closed',
+        last_reached_question_id=${last?.questionId ?? null},
+        last_reached_question_version_id=${last?.questionVersionId ?? null} where id=${sessionId}`;
+    }
     return { sessionId, status: "closed" as const };
   }
   async endSession(sessionId: string, now: Date, confirmedAt?: () => Date): Promise<{ sectorId: number }> {
     const session = await this.lockSession(sessionId);
     now = confirmedAt?.() ?? now;
     this.assertActive(session, now);
-    await this.sql`update submission_sessions set ended_at=${now.toISOString()} where id=${sessionId}`;
+    const last = await this.lastReached(sessionId, session.formVersionId!);
+    await this.sql`update submission_sessions set ended_at=${now.toISOString()},end_reason='restart',
+      last_reached_question_id=${last?.questionId ?? null},
+      last_reached_question_version_id=${last?.questionVersionId ?? null} where id=${sessionId}`;
     return { sectorId: session.sectorId };
   }
   async reconcileExpired(now: Date): Promise<number> {
-    const rows = await this.sql<{ id: string }[]>`update submission_sessions set ended_at=${now.toISOString()}
-      where status='incomplete' and ended_at is null and expires_at < ${now.toISOString()} returning id`;
+    const rows = await this.sql<{ id: string }[]>`update submission_sessions s set ended_at=${now.toISOString()},end_reason='timeout',
+      last_reached_question_id=(select a.question_id from submission_form_answers a join submission_form_questions q
+        on q.form_version_id=a.form_version_id and q.question_id=a.question_id where a.session_id=s.id order by q.position desc limit 1),
+      last_reached_question_version_id=(select a.question_version_id from submission_form_answers a join submission_form_questions q
+        on q.form_version_id=a.form_version_id and q.question_id=a.question_id where a.session_id=s.id order by q.position desc limit 1)
+      where s.status='incomplete' and s.ended_at is null and s.expires_at < ${now.toISOString()} returning s.id`;
     return rows.length;
   }
   async expireSession(sessionId: string, now: Date): Promise<boolean> {
-    const rows = await this.sql<{ id: string }[]>`update submission_sessions set ended_at=${now.toISOString()}
-      where id=${sessionId} and status='incomplete' and ended_at is null and expires_at < ${now.toISOString()} returning id`;
+    const rows = await this.sql<{ id: string }[]>`update submission_sessions s set ended_at=${now.toISOString()},end_reason='timeout',
+      last_reached_question_id=(select a.question_id from submission_form_answers a join submission_form_questions q
+        on q.form_version_id=a.form_version_id and q.question_id=a.question_id where a.session_id=s.id order by q.position desc limit 1),
+      last_reached_question_version_id=(select a.question_version_id from submission_form_answers a join submission_form_questions q
+        on q.form_version_id=a.form_version_id and q.question_id=a.question_id where a.session_id=s.id order by q.position desc limit 1)
+      where s.id=${sessionId} and s.status='incomplete' and s.ended_at is null and s.expires_at < ${now.toISOString()} returning s.id`;
     return rows.length > 0;
   }
 }

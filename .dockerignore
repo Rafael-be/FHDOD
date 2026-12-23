@@ -1,0 +1,16 @@
+.git
+.local
+node_modules
+dist
+coverage
+logs
+*.log
+.env
+.env.*
+!.env.example
+fhdod_data.sql
+fhdod_structure.sql
+*.dump
+README.md
+docs
+postman

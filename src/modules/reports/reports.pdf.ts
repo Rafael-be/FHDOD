@@ -47,6 +47,21 @@ export function writeReportPdf(model:ReportModel,output:Writable):Promise<void> 
     const heading=(value:string)=>{if(doc.y+35>bottom)doc.addPage();doc.fontSize(13).fillColor(color(COLORS.navy)).text(value,left,doc.y+8);doc.moveTo(left,doc.y+4).lineTo(right,doc.y+4).lineWidth(.7).strokeColor(color(COLORS.line)).stroke();doc.y+=11;};
     heading("Indicadores");
     const indicators=Object.entries(model.indicators);for(let i=0;i<indicators.length;i+=2){if(doc.y+46>bottom)doc.addPage();const y=doc.y;for(let j=0;j<2;j++){const item=indicators[i+j];if(!item)continue;const x=left+j*255;doc.roundedRect(x,y,244,40,4).fill(color(COLORS.pale));doc.fontSize(8).fillColor(color(COLORS.muted)).text(label(item[0]),x+9,y+6,{width:225,ellipsis:true});doc.fontSize(12).fillColor(color(COLORS.navy)).text(formatted(item[0],item[1]),x+9,y+20,{width:225});}doc.y=y+47;}
+    if(model.comparison){
+      heading("Comparação com o mês anterior");
+      doc.fontSize(9).fillColor(color(COLORS.ink)).text(`Período atual: ${period(model)}${model.comparison.currentPeriod.partial?" (parcial)":""}`,left,doc.y,{width:499});
+      doc.text(`Período anterior: ${localDateTime(model.comparison.previousPeriod.from)} a ${localDateTime(model.comparison.previousPeriod.to)} (fim exclusivo)`,left,doc.y+13,{width:499});
+      doc.y+=31;
+      for(const [key,change] of Object.entries(model.comparison.changes)){
+        if(doc.y+30>bottom)doc.addPage();
+        const previous=model.comparison.previousIndicators[key], current=model.indicators[key];
+        const variation=change.unit==="percentage_points"&&change.absolute!==null?`${change.absolute.toFixed(2)} p.p.`:change.relativePercent===null?"indisponível":change.relativePercent===undefined?"":`${change.relativePercent.toFixed(2)}%`;
+        doc.fontSize(8).fillColor(color(COLORS.muted)).text(label(key),left,doc.y,{width:180});
+        doc.fontSize(8).fillColor(color(COLORS.ink)).text(`Atual: ${formatted(key,current)}  |  Anterior: ${formatted(key,previous)}  |  Variação: ${variation}`,left+185,doc.y,{width:314});
+        doc.y+=17;
+      }
+      if(model.comparison.questions?.length){doc.fontSize(9).fillColor(color(COLORS.navy)).text("Perguntas identificadas pela mesma pergunta e versão:",left,doc.y+5);doc.y+=18;for(const question of model.comparison.questions.slice(0,100)){if(doc.y+25>bottom)doc.addPage();const mean=question.changes.mean?.absolute===null||question.changes.mean?.absolute===undefined?"indisponível":question.changes.mean.absolute.toFixed(2);doc.fontSize(8).fillColor(color(COLORS.ink)).text(`${question.questionId}/${question.questionVersionId} ${question.text??""}  |  média: ${mean}`,left,doc.y,{width:499,ellipsis:true});doc.y+=14;}}
+    }
     if(model.warnings.length){heading("Observações");for(const warning of model.warnings){if(doc.y+28>bottom)doc.addPage();doc.fontSize(9).fillColor(color(COLORS.ink)).text(`• ${warning}`,left,doc.y,{width:499});doc.y+=5;}}
     const charts=reportCharts(model);if(charts.length){heading("Gráficos");for(const chart of charts)drawChart(doc,chart);}
     for(const [name,rows] of Object.entries(model.tables)){

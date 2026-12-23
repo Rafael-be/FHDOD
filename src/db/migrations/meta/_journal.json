@@ -162,6 +162,41 @@
       "when": 1795377613000,
       "tag": "0022_home_surveys_integrity",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795377614000,
+      "tag": "0023_submission_dropout",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795377615000,
+      "tag": "0024_realtime_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795377616000,
+      "tag": "0025_ombudsman_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796170497301,
+      "tag": "0026_form_version_favorites",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796170497302,
+      "tag": "0027_ombudsman_ticket_comments",
+      "breakpoints": true
     }
   ]
 }

@@ -9,7 +9,7 @@ export const analyticsQuery = z.object({
   sectorIds: z.string().regex(/^\d+(,\d+)*$/).transform(value => [...new Set(value.split(",").map(Number))])
     .pipe(z.array(z.number().int().positive().max(2147483647)).max(200)).optional(),
   shiftRangeId: z.coerce.number().int().positive().max(2147483647).optional(),
-  shiftName: z.enum(["Madrugada", "Dia", "Noite"]).optional(),
+  shiftName: z.string().trim().min(1).optional(),
 }).refine(input => !input.sectorId || !input.sectorIds, { message: "Use sectorId ou sectorIds." })
   .refine(input => !(input.shiftRangeId && input.shiftName), { message: "Use shiftRangeId ou shiftName.", path: ["shiftName"] })
   .refine(input => Date.parse(input.to) > Date.parse(input.from) && Date.parse(input.to) - Date.parse(input.from) <= 366 * 86400000,
@@ -17,6 +17,14 @@ export const analyticsQuery = z.object({
 
 export function analyticsRoutes(service: AnalyticsService): Router {
   const router = Router();
+  router.get("/analytics/overview", requireRole("superuser", "sector_manager"), async (req, res, next) => {
+    try { res.set("Cache-Control", "no-store").json({ data: await service.overview(req.identity!, analyticsQuery.parse(req.query)) }); }
+    catch (error) { next(error); }
+  });
+  router.get("/analytics/dropouts", requireRole("superuser", "sector_manager"), async (req, res, next) => {
+    try { res.set("Cache-Control", "no-store").json({ data: await service.dropouts(req.identity!, analyticsQuery.parse(req.query)) }); }
+    catch (error) { next(error); }
+  });
   router.get("/analytics/dashboard", requireRole("superuser", "sector_manager"), async (req, res, next) => {
     try { res.set("Cache-Control", "no-store").json({ data: await service.dashboard(req.identity!, analyticsQuery.parse(req.query)) }); }
     catch (error) { next(error); }

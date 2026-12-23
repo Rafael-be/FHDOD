@@ -1,6 +1,7 @@
 import postgres from "postgres";
 import { QuestionsRepository } from "../../src/modules/questions/questions.repository.js";
 import { assertDisposableTestDatabase, testDatabaseUrl, usesIsolatedDatabase } from "../helpers/database.js";
+import { createFormFixture } from "../helpers/form-fixture.js";
 const url=testDatabaseUrl(),runtime=process.env.DATABASE_URL;
 const integration=usesIsolatedDatabase(url,runtime)?describe:describe.skip;
 integration('catalogue and immutable publications',()=>{
@@ -26,5 +27,24 @@ integration('catalogue and immutable publications',()=>{
       expect(await db`select * from submission_form_questions order by form_version_id,position`).toEqual(snapshots);
       throw rollback;
     })).rejects.toBe(rollback); } finally { await sql.end({timeout:5}); }
+  });
+});
+
+integration('automatic publication of newly published standard questions',()=>{
+  it('adds a new selected question to the current form in the same transaction',async()=>{
+    await assertDisposableTestDatabase(url!,runtime!);
+    const fixture=await createFormFixture(url!,runtime!);
+    const sql=postgres(url!,{max:1});const rollback=new Error('rollback automatic publication');
+    try { await expect(sql.begin(async tx=>{
+      const db=tx as unknown as postgres.Sql;
+      const [before]=await db<{id:number;versionNumber:number}[]>`select f.id,f.version_number as "versionNumber" from sector_current_forms c join submission_form_versions f on f.id=c.form_version_id where c.sector_id=${fixture.sectorId}`;
+      const repo=new QuestionsRepository(db);
+      const question=await repo.createStandard('Nova automática','selected_sectors',[fixture.sectorId],fixture.adminId);
+      const [after]=await db<{id:number}[]>`select form_version_id as id from sector_current_forms where sector_id=${fixture.sectorId}`;
+      expect(after!.id).not.toBe(before!.id);
+      expect(await db`select 1 from submission_form_questions where form_version_id=${after!.id} and question_id=${question.id}`).toHaveLength(1);
+      expect(await db`select version_number from submission_form_versions where id=${before!.id}`).toHaveLength(1);
+      throw rollback;
+    })).rejects.toBe(rollback); } finally { await sql.end({timeout:5}); await fixture.cleanup(); }
   });
 });

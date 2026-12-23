@@ -26,6 +26,17 @@ export async function renderReportXlsx(model:ReportModel):Promise<Buffer> {
   if(model.warnings.length){const start=indicators.rowCount+2;indicators.getCell(`A${start}`).value="Observações";indicators.getCell(`A${start}`).font={bold:true,color:{argb:`FF${COLORS.navy}`}};for(const warning of model.warnings)indicators.addRow([literal(warning)]);}
   const charts=reportCharts(model);if(charts.length){const chartSheet=book.addWorksheet("Gráficos");banner(chartSheet,"Gráficos | "+model.title);let row=4;for(const chart of charts){chartSheet.mergeCells(row,1,row,8);chartSheet.getCell(row,1).value=`${chart.title} · ${chart.unit}`;chartSheet.getCell(row,1).font={bold:true,size:12,color:{argb:`FF${COLORS.navy}`}};const id=book.addImage({base64:chartImage(chart).toString("base64"),extension:"png"});chartSheet.addImage(id,{tl:{col:0,row},ext:{width:600,height:225},editAs:"oneCell"});row+=15;const labels=["Categoria",...chart.series.map(series=>series.name)];const headerRow=chartSheet.getRow(row);headerRow.values=labels;header(headerRow);for(let i=0;i<chart.categories.length;i++){const dataRow=chartSheet.getRow(++row);dataRow.values=[literal(chart.categories[i]),...chart.series.map(series=>series.values[i])];}row+=3;}
   }
+  if(model.comparison){
+    const comparison=book.addWorksheet("Comparação mensal");banner(comparison,"Comparação com o mês anterior");
+    comparison.getCell("A4").value="Período atual";comparison.getCell("B4").value=period(model)+(model.comparison.currentPeriod.partial?" (parcial)":"");
+    comparison.getCell("A5").value="Período anterior";comparison.getCell("B5").value=`${localDateTime(model.comparison.previousPeriod.from)} a ${localDateTime(model.comparison.previousPeriod.to)} (fim exclusivo)`;
+    const headerRow=comparison.getRow(7);headerRow.values=["Indicador","Atual","Anterior","Diferença absoluta","Variação percentual","Unidade"];header(headerRow);
+    for(const [key,change] of Object.entries(model.comparison.changes)){
+      const row=comparison.addRow([label(key),model.indicators[key],model.comparison.previousIndicators[key],change.absolute,change.relativePercent??null,change.unit??"count"]);
+      row.getCell(2).numFmt=numericFormat(key);row.getCell(3).numFmt=numericFormat(key);row.getCell(4).numFmt=numericFormat(key);row.getCell(5).numFmt='0.00"%"';
+    }
+    if(model.comparison.questions?.length){comparison.addRow([]);const questionHeader=comparison.addRow(["Pergunta","Atual","Anterior","Diferença média","Diferença respostas","Identidade"]);header(questionHeader);for(const question of model.comparison.questions){comparison.addRow([`${question.questionId}/${question.questionVersionId} ${question.text??""}`,question.current.mean,question.previous.mean,question.changes.mean?.absolute??null,question.changes.responses?.absolute??null,`${question.questionId}:${question.questionVersionId}`]);}}
+  }
   for(const [name,rows] of Object.entries(model.tables)) {
     const sheet=book.addWorksheet(sectionLabel(name).slice(0,31));banner(sheet,sectionLabel(name));
     if(!rows.length){sheet.getCell("A4").value="Sem dados no período";continue;}

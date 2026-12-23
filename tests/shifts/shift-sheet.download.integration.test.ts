@@ -24,7 +24,7 @@ describeIntegration("shift sheet download integration", () => {
         await tx`insert into sector_shift_ranges (shift_sheet_version_id, sector_id, shift_name, starts_at, ends_at, day_of_week) values (${version[0]!.id}, ${sector[0]!.id}, 'SEM_TURNO', '08:00', '17:00', 1)`;
         await tx`update shift_sheet_versions set is_current = false where is_current`;
         await tx`update shift_sheet_versions set is_current = true where id = ${version[0]!.id}`;
-        const csv = await new ShiftSheetService(new PostgresShiftSheetRepository(tx as unknown as postgres.Sql)).download();
+        const csv = await new ShiftSheetService(new PostgresShiftSheetRepository(tx as unknown as postgres.Sql), "test-shift-sheet-review-secret").download();
         expect([...csv.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
         const parsed = parseShiftSheet(csv);
         expect(parsed.issues).toEqual([]);

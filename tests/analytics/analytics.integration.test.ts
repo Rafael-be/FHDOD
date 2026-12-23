@@ -123,6 +123,7 @@ integration("analytics on disposable PostgreSQL", () => {
           distribution:[{score:2,responses:18,percentage:expect.closeTo(1800/19)},{score:5,responses:1,percentage:expect.closeTo(100/19)}],
         });
         const pooled = await repo.dashboard(multiple, null);
+        expect(pooled.satisfaction).toMatchObject({ responses: 19, mean: expect.closeTo(41 / 19) });
         expect(await repo.heatmap(multiple,null)).toEqual(expect.arrayContaining([
           expect.objectContaining({sectorId:sector!.id,satisfactionMean:5,responses:1,started:2,completed:0}),
           expect.objectContaining({sectorId:other!.id,satisfactionMean:2,npsMean:0,positivePercentage:0,responses:18,npsResponses:18,started:19,completed:18}),
@@ -136,16 +137,18 @@ integration("analytics on disposable PostgreSQL", () => {
         await expect(service.dashboard({ userId:user!.id, sessionId:'test',role:'sector_manager',mustChangePassword:false },multiple))
           .rejects.toMatchObject({ code:'FORBIDDEN' });
         const tv = new TvWallService(db, repo);
-        const settings = { periodDays: 1, refreshSeconds: 30, sectorIds: [other!.id], indicators: ["npsGroups", "completionRate", "nps"] as ("npsGroups" | "completionRate" | "nps")[] };
+        const settings = { periodDays: 1, refreshSeconds: 30, sectorIds: [other!.id], indicators: ["npsGroups", "completionRate", "npsMean"] as ("npsGroups" | "completionRate" | "npsMean")[] };
         expect(await tv.configure(settings)).toEqual(settings);
         const nextDay = new Date("2050-01-02T03:00:00Z");
         expect(await tv.display(nextDay)).toEqual({refreshSeconds:30,periodDays:1,indicators:[
-          {id:"npsGroups",value:{promoters:0,passives:0,detractors:100}},{id:"completionRate",value:null},{id:"nps",value:-100},
+          {id:"npsGroups",value:{promoters:0,passives:0,detractors:100},status:"available"},{id:"completionRate",value:95,status:"available"},{id:"npsMean",value:0,status:"available"},
         ]});
         // A second process updates the singleton while the display cache is warm.
         await new TvWallService(db,repo).configure({...settings,sectorIds:[other!.id,sector!.id]});
-        expect((await tv.display(nextDay)).indicators.every(item => item.value===null)).toBe(true);
-        expect((await tv.display(new Date("2050-01-02T02:59:59Z"))).indicators.every(item => item.value===null)).toBe(true);
+        expect((await tv.display(nextDay)).indicators).toEqual([
+          {id:"npsGroups",value:{promoters:score===10 ? 10 : 5,passives:score===8 ? 5 : 0,detractors:score===5 ? 95 : 90},status:"available"},
+          {id:"completionRate",value:86,status:"available"},{id:"npsMean",value:Math.round((score+9)/2)/10,status:"available"},
+        ]);
         await expect(tv.configure({...settings,sectorIds:[2147483647]})).rejects.toMatchObject({code:"TV_WALL_SECTOR_INVALID"});
         await tv.configure({...settings,indicators:[],sectorIds:[]});
         expect(await tv.display(nextDay)).toEqual({refreshSeconds:30,periodDays:1,indicators:[]});

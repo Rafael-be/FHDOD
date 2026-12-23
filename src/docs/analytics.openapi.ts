@@ -4,16 +4,16 @@ const filters = [
   { in: "query", name: "sectorId", schema: id },
   { in: "query", name: "sectorIds", description: "Até 200 IDs separados por vírgula. Exclusivo com sectorId.", schema: { type: "string", example: "1,2" } },
   { in: "query", name: "shiftRangeId", schema: id },
-  { in: "query", name: "shiftName", description: "Nome do turno em todas as faixas históricas; exclusivo com shiftRangeId.", schema: { type: "string", enum: ["Madrugada", "Dia", "Noite"] } },
+  { in: "query", name: "shiftName", description: "Nome do turno, inclusive personalizado, em todas as faixas históricas; compara sem diferenciar maiúsculas/minúsculas e espaços externos. Exclusivo com shiftRangeId.", schema: { type: "string", minLength: 1, example: "Plantão Integrado" } },
 ];
 const cookie = [{ cookieAuth: [] }];
 const authErrors = { "401": { description: "UNAUTHENTICATED" }, "403": { description: "FORBIDDEN ou PASSWORD_CHANGE_REQUIRED" } };
 const invalid = { description: "VALIDATION_ERROR" };
-const indicators = { type: "string", enum: ["completionRate", "nps", "npsGroups"] };
+const indicators = { type: "string", enum: ["completionRate", "npsMean", "npsGroups", "totalEvaluations", "evaluationTrend"] };
 const settings = {
   type: "object", additionalProperties: false, required: ["indicators", "sectorIds", "periodDays", "refreshSeconds"],
   properties: {
-    indicators: { type: "array", items: indicators, uniqueItems: true, maxItems: 3 },
+    indicators: { type: "array", items: indicators, uniqueItems: true, maxItems: 5 },
     sectorIds: { type: "array", items: id, uniqueItems: true, maxItems: 200 },
     periodDays: { type: "integer", minimum: 1, maximum: 90 },
     refreshSeconds: { type: "integer", minimum: 30, maximum: 3600 },
@@ -26,7 +26,7 @@ export const analyticsPaths = {
   "/api/analytics/dashboard": { get: {
     summary: "Indicadores agregados por início da sessão no intervalo [from,to), até 366 dias",
     security: cookie, parameters: filters, responses: {
-      "200": { description: "data contém sessions, nps, questions, distribution, shifts, unclassifiedCompleted, daily, dailyAnswers, sectors, ombudsman e metadados. Ouvidoria é visível somente ao superusuário." },
+      "200": { description: "data contém sessions, nps, questions, distribution, shifts por ID histórico e shiftsByName (name, completed, percentage, sectorIds) agregado por nome em todas as versões, além de unclassifiedCompleted, daily, dailyAnswers, sectors, ombudsman e metadados. Percentuais são relativos aos turnos classificados no filtro; sem conclusões, são null. Ouvidoria é visível somente ao superusuário." },
       "400": invalid, ...authErrors,
     },
   } },
@@ -61,7 +61,7 @@ export const analyticsPaths = {
     },
   },
   "/api/public/tv-wall": { get: {
-    summary:"Exibe somente indicadores públicos habilitados e protegidos por limiar amostral",
-    responses:{"200":{description:"data contém periodDays, refreshSeconds e indicators (id, value). Valores suprimidos são null. Sem parâmetros ou credenciais."},"400":invalid,"429":{description:"TV_WALL_RATE_LIMITED"}},
+    summary:"Exibe os indicadores agregados publicados na janela móvel até o instante atual",
+    responses:{"200":{description:"data contém periodDays, refreshSeconds e indicators (id, value, status). npsMean é média NPS 0–10 com uma casa decimal; totalEvaluations é inteiro; evaluationTrend é [{date: YYYY-MM-DD, count: inteiro}] em America/Sao_Paulo. status é available, no_data ou privacy_suppressed; valores sem dados são null, exceto contagens (0). Sem credenciais."},"400":invalid,"429":{description:"TV_WALL_RATE_LIMITED"}},
   } },
 };

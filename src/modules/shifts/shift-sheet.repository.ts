@@ -1,22 +1,33 @@
 import type postgres from "postgres";
 import type { ParsedShiftSheet } from "./shift-sheet.parser.js";
-import type { ShiftSectorReference, ShiftSheetDownloadRow, ShiftSheetRepository } from "./shift-sheet.service.js";
+import type { ShiftSectorReference, ShiftSheetCurrentVersion, ShiftSheetDownloadRow, ShiftSheetRepository } from "./shift-sheet.service.js";
+import { SHIFT_PUBLICATION_LOCK_KEY } from "./shift-publication-lock.js";
 
 export class PostgresShiftSheetRepository implements ShiftSheetRepository {
   constructor(private readonly sql: postgres.Sql) {}
   async sectors(): Promise<ShiftSectorReference[]> {
     return this.sql<ShiftSectorReference[]>`select code, name, (deleted_at is null) as active from sectors order by code`;
   }
-  async transaction<T>(work: (repository: ShiftSheetRepository) => Promise<T>): Promise<T> {
-    return this.sql.begin(async (tx) => {
-      await tx`select pg_advisory_xact_lock(72481561)`;
+  async currentVersion(): Promise<ShiftSheetCurrentVersion | null> {
+    return (await this.sql<ShiftSheetCurrentVersion[]>`
+      select id, version_number as "versionNumber", csv_format as "csvFormat" from shift_sheet_versions where is_current=true limit 1`)[0] ?? null;
+  }
+  async reviewTransaction<T>(work: (repository: ShiftSheetRepository) => Promise<T>): Promise<T> {
+    return this.sql.begin(async tx => {
+      await tx`select pg_advisory_xact_lock_shared(${SHIFT_PUBLICATION_LOCK_KEY})`;
       return work(new PostgresShiftSheetRepository(tx as unknown as postgres.Sql));
     }) as Promise<T>;
   }
-  async replaceCurrentSheet(rows: ParsedShiftSheet["rows"], importedAt: Date): Promise<{ versionId: number }> {
+  async transaction<T>(work: (repository: ShiftSheetRepository) => Promise<T>): Promise<T> {
+    return this.sql.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(${SHIFT_PUBLICATION_LOCK_KEY})`;
+      return work(new PostgresShiftSheetRepository(tx as unknown as postgres.Sql));
+    }) as Promise<T>;
+  }
+  async replaceCurrentSheet(rows: ParsedShiftSheet["rows"], importedAt: Date, userId?: number): Promise<{ versionId: number }> {
     const versionRows = await this.sql<{ id: number }[]>`
-      insert into shift_sheet_versions (version_number, uploaded_at, valid_from, is_current, csv_format)
-      select coalesce(max(version_number), 0) + 1, ${importedAt.toISOString()}, ${importedAt.toISOString()}, false, 2
+      insert into shift_sheet_versions (version_number, uploaded_by_user_id, uploaded_at, valid_from, is_current, csv_format)
+      select coalesce(max(version_number), 0) + 1, ${userId ?? null}, ${importedAt.toISOString()}, ${importedAt.toISOString()}, false, 2
       from shift_sheet_versions returning id`;
     const versionId = versionRows[0]!.id;
     const sectors = await this.sql<{ id: number; code: string }[]>`select id, code from sectors where deleted_at is null`;

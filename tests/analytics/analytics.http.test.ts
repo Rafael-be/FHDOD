@@ -22,10 +22,10 @@ it("accepts a named shift and rejects conflicting shift filters", async () => {
   app.use(analyticsRoutes({ dashboard: async (_actor: unknown, filter: unknown) => { received.push(filter); return {}; } } as unknown as AnalyticsService));
   app.use(errorHandler);
   const range = { from: "2050-01-01T00:00:00Z", to: "2050-01-02T00:00:00Z" };
-  await request(app).get("/analytics/dashboard").query({ ...range, shiftName: "Dia" }).expect(200);
-  expect(received).toEqual([{ ...range, shiftName: "Dia" }]);
+  await request(app).get("/analytics/dashboard").query({ ...range, shiftName: " Plantão Integrado " }).expect(200);
+  expect(received).toEqual([{ ...range, shiftName: "Plantão Integrado" }]);
   await request(app).get("/analytics/dashboard").query({ ...range, shiftName: "Dia", shiftRangeId: 1 }).expect(400);
-  await request(app).get("/analytics/dashboard").query({ ...range, shiftName: "Outro" }).expect(400);
+  await request(app).get("/analytics/dashboard").query({ ...range, shiftName: "   " }).expect(400);
 });
 
 it("passes selected IDs to the global question service and rejects ambiguous sector filters", async () => {
@@ -42,6 +42,21 @@ it("passes selected IDs to the global question service and rejects ambiguous sec
   expect(calls).toEqual([[expect.objectContaining({role:"sector_manager"}),{...range,sectorIds:[3,8]},9]]);
   for (const scope of [{sectorIds:"8,3",sectorId:"8"},{sectorIds:"8,0"},{sectorIds:"invalid"},{questionId:"2147483648"}])
     await request(app).get("/analytics/global-questions").query({...range,...scope}).expect(400);
+});
+
+it("returns consolidated and sector comparisons through the existing analytics contract", async () => {
+  const calls: unknown[] = [];
+  const app = express();
+  app.use((req, _res, next) => { req.identity = { userId: 1, sessionId: "test", role: "sector_manager", mustChangePassword: false }; next(); });
+  app.use(analyticsRoutes({ overview: async (_actor: unknown, filter: unknown) => {
+    calls.push(filter);
+    return { consolidated: { sessions: { started: 3 } }, sectors: [{ sectorId: 2, started: 1 }, { sectorId: 4, started: 2 }] };
+  } } as unknown as AnalyticsService));
+  app.use(errorHandler);
+  const range = { from: "2050-01-01T00:00:00Z", to: "2050-01-02T00:00:00Z" };
+  await request(app).get("/analytics/overview").query({ ...range, sectorIds: "2,4" }).expect(200)
+    .expect(({ body }) => expect(body.data).toMatchObject({ consolidated: { sessions: { started: 3 } }, sectors: [{ sectorId: 2 }, { sectorId: 4 }] }));
+  expect(calls).toEqual([{ ...range, sectorIds: [2, 4] }]);
 });
 
 it("validates analytics insight filters and keeps authenticated response envelopes", async () => {
