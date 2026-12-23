@@ -38,7 +38,7 @@ describeIntegration("weekly shift publication transaction", () => {
         expect((await tx`select id from shift_sheet_versions where is_current=true`)[0]?.id).toBe(newId);
         expect(await tx`select day_of_week from sector_shift_days where shift_sheet_version_id=${newId} and sector_id=${other!.id}`).toHaveLength(7);
         expect(await tx`select id from sector_shift_ranges where shift_sheet_version_id=${newId} and sector_id=${edited!.id}`).toHaveLength(1);
-        expect(await tx`select id from sector_shift_days where shift_sheet_version_id=${base!.id} and sector_id=${edited!.id}`).toHaveLength(7);
+        expect(await tx`select day_of_week from sector_shift_days where shift_sheet_version_id=${base!.id} and sector_id=${edited!.id}`).toHaveLength(7);
         expect(await tx`select id from audit_logs where entity_type='shift_sheet_version' and entity_id=${newId} and actor_user_id=${actor!.id} and action='shift_calendar.published'`).toHaveLength(1);
         const unchanged = await service.publish(edited!.id, newId, input, actor!.id);
         expect(unchanged).toMatchObject({ published: false, version: { id: newId } });

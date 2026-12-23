@@ -139,7 +139,7 @@ servidor de desenvolvimento continua apontando para `fhdod_dev`.
 
 ## Demonstração, indicadores e Postman
 
-O comando separado `npm run seed:demo` exige conexão administrativa loopback explícita em `LOCAL_DEMO_DATABASE_URL`, banco `fhdod_test` com marcador descartável e senhas em `DEMO_ADMIN_PASSWORD`/`DEMO_MANAGER_PASSWORD`. Não utiliza o `.env` para escolher destino e não sobrescreve contas existentes fora da fixture. Veja [o manual local do Postman](postman/README.md).
+O comando separado `npm run seed:demo` exige conexão administrativa loopback explícita em `LOCAL_DEMO_DATABASE_URL`, banco `fhdod_dev` local ou `fhdod_test` com marcador descartável, ledger completo e senhas em `DEMO_ADMIN_PASSWORD`/`DEMO_MANAGER_PASSWORD`. Não utiliza o `.env` para escolher destino, preserva contas existentes fora da fixture e encerra sem alterações quando a fixture já existe. Veja [o manual local do Postman](postman/README.md).
 
 O novo endpoint de agregados é `GET /api/analytics/dashboard`. Fórmulas, filtros, autorização e limites estão em [analytics](docs/analytics.md). A migration 0017 acrescenta somente leitura do histórico legado para a role runtime; deve seguir as migrations anteriores pelo comando oficial.
 

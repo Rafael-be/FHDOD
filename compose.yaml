@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:17.9-bookworm
+    image: ${POSTGRES_IMAGE:-postgres:17.9-bookworm}
     restart: unless-stopped
     env_file:
       - ${DOCKER_ENV_FILE:-.env.docker}
@@ -29,7 +29,7 @@ services:
       - ${DOCKER_ENV_FILE:-.env.docker}
     environment:
       NODE_ENV: development
-      MIGRATIONS_ALLOW_EMPTY_LEDGER: "true"
+      MIGRATIONS_ALLOW_EMPTY_LEDGER: ${MIGRATIONS_ALLOW_EMPTY_LEDGER:-false}
     command: ["node", "scripts/docker-migrate.mjs"]
     depends_on:
       db:

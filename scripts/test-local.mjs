@@ -9,7 +9,7 @@ if (local.error) throw new Error('Configuração PostgreSQL local ausente.');
 const admin = new URL(process.env.LOCAL_DATABASE_URL ?? '');
 const test = new URL(process.env.DATABASE_URL_TEST ?? '');
 const development = new URL(process.env.DATABASE_URL ?? '');
-if (admin.hostname !== '127.0.0.1' || admin.port !== '54334'
+if (admin.hostname !== '127.0.0.1' || !admin.port
     || admin.pathname !== '/fhdod_test' || admin.username !== 'fhdod_admin'
     || test.toString() !== admin.toString()
     || development.host !== admin.host || development.pathname !== '/fhdod_dev'
