@@ -1,4 +1,3 @@
-import { TvWallService } from "./modules/analytics/tv-wall.service.js";
 import { AnalyticsService } from "./modules/analytics/analytics.service.js";
 import { AnalyticsRepository } from "./modules/analytics/analytics.repository.js";
 import "dotenv/config";
@@ -18,8 +17,6 @@ import { HealthService } from "./modules/health/health.service.js";
 import { ContentRepository } from "./modules/content/content.repository.js";
 import { ContentService } from "./modules/content/content.service.js";
 import { PostgresShiftSheetRepository } from "./modules/shifts/shift-sheet.repository.js";
-import { PostgresWeeklyShiftRepository } from "./modules/shifts/weekly-shifts.repository.js";
-import { WeeklyShiftService } from "./modules/shifts/weekly-shifts.service.js";
 import { ShiftSheetService } from "./modules/shifts/shift-sheet.service.js";
 import { PostgresSubmissionRepository } from "./modules/submissions/submission.repository.js";
 import { SubmissionService } from "./modules/submissions/submission.service.js";
@@ -32,10 +29,6 @@ import { NodeRedisClient } from "./cache/redis.client.js";
 import { SecurityRateLimiter } from "./security/rate-limiter.js";
 import { OmbudsmanRepository } from "./modules/ombudsman/ombudsman.repository.js";
 import { OmbudsmanService } from "./modules/ombudsman/ombudsman.service.js";
-import { ReportsRepository } from "./modules/reports/reports.repository.js";
-import { ReportsService } from "./modules/reports/reports.service.js";
-import { ReportJobs, ReportJobWorker, createThreadReportProcessor } from "./modules/reports/report-jobs.js";
-import { HomeSurveyService } from "./modules/home-surveys/home-survey.service.js";
 import {
   logServerShutdownTimedOut,
   logServerStarted,
@@ -87,12 +80,6 @@ async function startServer(): Promise<void> {
     clock,
     config,
   );
-  const analytics = new AnalyticsRepository(database.client);
-  const reportsService = new ReportsService(new ReportsRepository(database.client), new AnalyticsService(analytics), analytics);
-  const reportJobs = new ReportJobs(database.client, reportsService);
-  const reportWorker = config.REPORT_WORKER_ENABLED
-    ? new ReportJobWorker(new ReportJobs(database.client, reportsService, createThreadReportProcessor(config.DATABASE_URL)))
-    : undefined;
   const app = createApp(config, {
     authService,
     adminService: new AdminService(
@@ -103,14 +90,9 @@ async function startServer(): Promise<void> {
     ),
     auditService: new AuditService(new AuditRepository(database.client)),
     healthService,
-    analyticsService: new AnalyticsService(analytics),
-    reportsService,
-    reportJobs,
-    homeSurveyService: new HomeSurveyService(database.client, config.JWT_SECRET),
-    tvWallService: new TvWallService(database.client, analytics),
+    analyticsService: new AnalyticsService(new AnalyticsRepository(database.client)),
     contentService: new ContentService(new ContentRepository(database.client)),
-    shiftSheetService: new ShiftSheetService(new PostgresShiftSheetRepository(database.client), config.JWT_SECRET, clock.now.bind(clock)),
-    weeklyShiftService: new WeeklyShiftService(new PostgresWeeklyShiftRepository(database.client)),
+    shiftSheetService: new ShiftSheetService(new PostgresShiftSheetRepository(database.client), clock.now.bind(clock)),
     submissionService: new SubmissionService(new PostgresSubmissionRepository(database.client, config.NODE_ENV === "development" && config.PERFORMANCE_MEASUREMENTS), clock, undefined, config.NODE_ENV === "development" && config.PERFORMANCE_MEASUREMENTS),
     formDraftService: new FormDraftService(database.client, cache),
     questionsService: new QuestionsService(new QuestionsRepository(database.client), cache),
@@ -118,7 +100,6 @@ async function startServer(): Promise<void> {
     ombudsmanService: new OmbudsmanService(new OmbudsmanRepository(database.client), clock),
   });
   const server = app.listen(config.PORT, () => logServerStarted(config.PORT));
-  reportWorker?.start();
 
   let stopping = false;
 
@@ -128,7 +109,6 @@ async function startServer(): Promise<void> {
     }
 
     stopping = true;
-    reportWorker?.stop();
     logServerStopping(signal);
 
     const timeout = setTimeout(() => {
