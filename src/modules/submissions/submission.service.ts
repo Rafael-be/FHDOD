@@ -18,20 +18,14 @@ export class SubmissionService {
   private readonly testCapabilities = new Map<string, string>();
   constructor(private readonly repository: SubmissionRepository, private readonly clock: Clock, private readonly hospitalTimeZone = HOSPITAL_TIME_ZONE, private readonly trace = false) {}
 
-  async publicSectors(): Promise<{ id: number; name: string }[]> {
-    if (!this.repository.publicSectors) throw new Error("Consulta p\\u00fablica de setores indispon\\u00edvel.");
-    return this.repository.publicSectors();
-  }
-
   async currentForm(sectorId: number) {
     surveyEvent("CURRENT_FORM_REQUEST", "submission.current_form");
     if (!this.repository.currentForm) throw new Error("Consulta de formulário vigente indisponível.");
     const form = await measurePerformance(this.trace, "submission.current_form", "resolve", () => this.repository.currentForm!(sectorId));
-    const questions = form.questions.map((question) => ({ ...question, required: question.isNps || question.questionKind === "standard", options: question.isNps ? Array.from({ length: 11 }, (_, score) => score) : [1, 2, 3, 4, 5], minScore: question.isNps ? 0 : 1, maxScore: question.isNps ? 10 : 5 }));
-    const representation = { sectorId, sectorName: form.sectorName, formVersionId: form.formVersionId, questions };
-    const etag = `"${createHash("sha256").update(JSON.stringify(representation)).digest("hex")}"`;
+    const questions = form.questions.map((question) => ({ ...question, required: question.questionKind === "standard", options: question.isNps ? Array.from({ length: 11 }, (_, score) => score) : [1, 2, 3, 4, 5], minScore: question.isNps ? 0 : 1, maxScore: question.isNps ? 10 : 5 }));
+    const etag = `"${createHash("sha256").update(JSON.stringify({ sectorId, formVersionId: form.formVersionId, questions })).digest("hex")}"`;
     surveyEvent("CURRENT_FORM_RESOLVED", "submission.current_form");
-    return { ...representation, etag };
+    return { sectorId, formVersionId: form.formVersionId, questions, etag };
   }
 
   async startWithFirstAnswer(sectorId: number, formVersionId: number, attemptId: string, token: string, answer: SubmissionAnswerInput) {
@@ -126,7 +120,7 @@ export class SubmissionService {
 
   async restart(sessionId: string, token: string) {
     if (!await this.authorize(sessionId, token)) throw new DomainError("SUBMISSION_CAPABILITY_INVALID", "Capability de sessão inválida.", 403);
-    const { sectorId } = await this.repository.transaction((repository) => repository.endSession(sessionId, this.clock.now(), () => this.clock.now()));
+    const { sectorId } = await this.repository.transaction((repository) => repository.endSession(sessionId, this.clock.now()));
     this.testCapabilities.delete(sessionId);
     return this.currentForm(sectorId);
   }
@@ -134,15 +128,15 @@ export class SubmissionService {
   async refresh(sessionId: string, token: string) {
     if (!await this.authorize(sessionId, token)) throw new DomainError("SUBMISSION_CAPABILITY_INVALID", "Capability de sessão inválida.", 403);
     const now = this.clock.now();
-    try { return await this.repository.transaction((repository) => repository.refreshSession!(sessionId, now, () => this.clock.now())); }
+    try { return await this.repository.transaction((repository) => repository.refreshSession!(sessionId, now)); }
     catch (error) {
-      if (error instanceof DomainError && error.code === "SUBMISSION_EXPIRED") await this.repository.expireSession?.(sessionId, this.clock.now());
+      if (error instanceof DomainError && error.code === "SUBMISSION_EXPIRED") await this.repository.expireSession?.(sessionId, now);
       throw error;
     }
   }
 
-  async close(sessionId: string, token: string, reached?: { questionId: number; questionVersionId: number }) {
+  async close(sessionId: string, token: string) {
     if (!await this.authorize(sessionId, token)) throw new DomainError("SUBMISSION_CAPABILITY_INVALID", "Capability de sessão inválida.", 403);
-    return this.repository.transaction((repository) => repository.closeSession!(sessionId, this.clock.now(), () => this.clock.now(), reached));
+    return this.repository.transaction((repository) => repository.closeSession!(sessionId, this.clock.now()));
   }
 }

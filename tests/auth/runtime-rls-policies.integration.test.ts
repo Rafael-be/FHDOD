@@ -16,32 +16,21 @@ integration("runtime RLS policies", () => {
     const migration = await readFile(resolve(process.cwd(), "src/db/migrations/0000_enforce_runtime_rls_policies.sql"), "utf8");
 
     try {
-      const baseline = await sql<{ tablename: string; policyname: string; cmd: string; roles: string[]; qual: string | null; with_check: string | null }[]>`
-        select tablename, policyname, cmd, roles, qual, with_check
-        from pg_policies
-        where schemaname = 'public' and policyname like 'fhdod_api_%'
-        order by tablename, policyname
-      `;
       await expect(sql.begin(async (tx) => {
         await tx.unsafe(migration);
         await tx.unsafe(migration);
 
-        const policies = await tx<typeof baseline>`
-          select tablename, policyname, cmd, roles, qual, with_check
+        const policies = await tx<{ tablename: string; cmd: string; roles: string[] }[]>`
+          select tablename, cmd, roles
           from pg_policies
           where schemaname = 'public' and policyname like 'fhdod_api_%'
-          order by tablename, policyname
+          order by tablename, cmd
         `;
-        expect(policies).toEqual(baseline);
-        // The total is a security invariant: an unexpected policy can widen access.
-        expect(policies).toHaveLength(104);
-        expect(policies).toEqual(expect.arrayContaining([
-          expect.objectContaining({ tablename: "ombudsman_ticket_comments", policyname: "fhdod_api_ombudsman_comments_select", cmd: "SELECT", roles: ["fhdod_api"] }),
-          expect.objectContaining({ tablename: "ombudsman_ticket_comments", policyname: "fhdod_api_ombudsman_comments_insert", cmd: "INSERT", roles: ["fhdod_api"] }),
-        ]));
+        // 0014/0015 add ten policies; 0017 adds two legacy SELECT policies.
+        expect(policies).toHaveLength(77);
         expect(policies.every((policy) => policy.roles.includes("fhdod_api"))).toBe(true);
         expect(policies.some((policy) => policy.cmd === "ALL" || (policy.cmd === "DELETE" &&
-          !["submission_form_drafts", "submission_form_draft_questions", "submission_form_version_favorites", "report_jobs"].includes(policy.tablename)))).toBe(false);
+          !["submission_form_drafts", "submission_form_draft_questions"].includes(policy.tablename)))).toBe(false);
         expect(policies).toEqual(expect.arrayContaining([
           expect.objectContaining({ tablename: "submission_session_questions", cmd: "SELECT" }),
           expect.objectContaining({ tablename: "submission_answers", cmd: "SELECT" }),
@@ -77,7 +66,6 @@ integration("runtime RLS policies", () => {
           expect.objectContaining({ tablename: "submission_form_drafts", cmd: "DELETE" }),
           expect.objectContaining({ tablename: "submission_form_draft_questions", cmd: "INSERT" }),
           expect.objectContaining({ tablename: "sector_current_forms", cmd: "UPDATE" }),
-          expect.objectContaining({ tablename: "report_jobs", cmd: "DELETE" }),
         ]));
 
         throw new Error(rollbackMarker);

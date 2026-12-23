@@ -1,5 +1,3 @@
-import { publicWallRoutes, wallConfigRoutes } from "./modules/analytics/tv-wall.routes.js";
-import type { TvWallService } from "./modules/analytics/tv-wall.service.js";
 import type { AnalyticsService } from "./modules/analytics/analytics.service.js";
 import { analyticsRoutes } from "./modules/analytics/analytics.routes.js";
 import express from "express";
@@ -25,8 +23,6 @@ import { contentRoutes } from "./modules/content/content.routes.js";
 import { performanceRequestLogger } from "./shared/performance.js";
 import type { ShiftSheetService } from "./modules/shifts/shift-sheet.service.js";
 import { shiftSheetRoutes } from "./modules/shifts/shift-sheet.routes.js";
-import type { WeeklyShiftService } from "./modules/shifts/weekly-shifts.service.js";
-import { weeklyShiftRoutes } from "./modules/shifts/weekly-shifts.routes.js";
 import type { SubmissionService } from "./modules/submissions/submission.service.js";
 import { submissionRoutes } from "./modules/submissions/submission.routes.js";
 import { submissionAnswerRoutes } from "./modules/submissions/submission.answer.routes.js";
@@ -39,14 +35,8 @@ import type { SecurityRateLimiter } from "./security/rate-limiter.js";
 import { rateLimitByIp } from "./security/rate-limit.middleware.js";
 import type { OmbudsmanService } from "./modules/ombudsman/ombudsman.service.js";
 import { ombudsmanRoutes } from "./modules/ombudsman/ombudsman.routes.js";
-import type { ReportsService } from "./modules/reports/reports.service.js";
-import { reportsRoutes } from "./modules/reports/reports.routes.js";
-import type { ReportJobs } from "./modules/reports/report-jobs.js";
-import type { HomeSurveyService } from "./modules/home-surveys/home-survey.service.js";
-import { homeSurveyRoutes, publicHomeSurveyRoutes } from "./modules/home-surveys/home-survey.routes.js";
 
 export interface AppDependencies {
-  tvWallService?: TvWallService;
   analyticsService?: AnalyticsService;
   authService: AuthService;
   adminService?: AdminService;
@@ -54,15 +44,11 @@ export interface AppDependencies {
   healthService?: HealthService;
   contentService?: ContentService;
   shiftSheetService?: ShiftSheetService;
-  weeklyShiftService?: WeeklyShiftService;
   submissionService?: SubmissionService;
   formDraftService?: FormDraftService;
   questionsService?: QuestionsService;
   securityRateLimiter?: SecurityRateLimiter;
   ombudsmanService?: OmbudsmanService;
-  reportsService?: ReportsService;
-  reportJobs?: ReportJobs;
-  homeSurveyService?: HomeSurveyService;
 }
 
 function validateRuntimeDependencies(
@@ -96,7 +82,6 @@ export function createApp(config: AppConfig, dependencies: AppDependencies) {
     healthService,
     contentService,
     shiftSheetService,
-    weeklyShiftService,
     submissionService,
     formDraftService,
     questionsService,
@@ -119,13 +104,6 @@ export function createApp(config: AppConfig, dependencies: AppDependencies) {
   if (submissionService) { app.use("/api", submissionRoutes(submissionService, securityRateLimiter, config.RATE_LIMIT_SUBMISSION_PER_IP)); app.use("/api", submissionAnswerRoutes(submissionService, securityRateLimiter, config.RATE_LIMIT_SUBMISSION_PER_IP)); app.use("/api", submissionRestartRoutes(submissionService, securityRateLimiter, config.RATE_LIMIT_SUBMISSION_PER_IP)); }
   if (contentService) app.use("/api", contentRoutes(contentService, authService));
   if (ombudsmanService) app.use("/api", ombudsmanRoutes(ombudsmanService, authService, securityRateLimiter, config.RATE_LIMIT_SUBMISSION_PER_IP));
-  if (dependencies.homeSurveyService) app.use("/api", publicHomeSurveyRoutes(dependencies.homeSurveyService, securityRateLimiter, config.RATE_LIMIT_SUBMISSION_PER_IP));
-  if (dependencies.tvWallService) {
-    const publicWallMiddleware = securityRateLimiter
-      ? rateLimitByIp(securityRateLimiter, "tv-wall-public", { limit: config.RATE_LIMIT_TV_WALL_PER_IP ?? 120, windowSeconds: 60 }, "TV_WALL_RATE_LIMITED", "Muitas solicitações ao TV Wall. Aguarde um momento.")
-      : undefined;
-    app.use("/api", publicWallRoutes(dependencies.tvWallService, publicWallMiddleware));
-  }
   // Public routers terminate above; administrative modules share one authentication boundary.
   app.use("/api", authenticate(authService));
   if (adminService) {
@@ -135,14 +113,10 @@ export function createApp(config: AppConfig, dependencies: AppDependencies) {
     app.use("/api", adminMiddleware, adminRoutes(adminService, authService));
   }
   if (shiftSheetService) app.use("/api", shiftSheetRoutes(shiftSheetService, authService));
-  if (weeklyShiftService) app.use("/api", weeklyShiftRoutes(weeklyShiftService, authService));
   if (auditService) app.use("/api", auditRoutes(auditService));
   if (questionsService) app.use("/api", questionsRoutes(questionsService, authService));
   if (formDraftService) app.use("/api", formDraftRoutes(formDraftService, authService));
-  if (dependencies.tvWallService) app.use("/api", wallConfigRoutes(dependencies.tvWallService, authService));
   if (dependencies.analyticsService) app.use("/api", analyticsRoutes(dependencies.analyticsService));
-  if (dependencies.reportsService) app.use("/api", reportsRoutes(dependencies.reportsService, authService, dependencies.reportJobs));
-  if (dependencies.homeSurveyService) app.use("/api", homeSurveyRoutes(dependencies.homeSurveyService, authService));
   app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(openapiDocument, { explorer: false }));
   app.use(notFoundHandler);
   app.use(errorHandler);

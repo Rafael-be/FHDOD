@@ -3,7 +3,6 @@ import { PostgresShiftSheetRepository } from "../../modules/shifts/shift-sheet.r
 import { parseShiftSheet } from "../../modules/shifts/shift-sheet.parser.js";
 import argon2 from "argon2";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { SubmissionService } from "../../modules/submissions/submission.service.js";
 import { PostgresSubmissionRepository } from "../../modules/submissions/submission.repository.js";
 
@@ -11,21 +10,15 @@ import { PostgresSubmissionRepository } from "../../modules/submissions/submissi
 const target = process.env.LOCAL_DEMO_DATABASE_URL;
 if (!target) throw new Error("Informe LOCAL_DEMO_DATABASE_URL explicitamente.");
 const destination = new URL(target);
-if (!["localhost", "127.0.0.1", "[::1]"].includes(destination.hostname)
-    || !destination.port
-    || !["/fhdod_dev", "/fhdod_test"].includes(destination.pathname)
-    || destination.username !== "fhdod_admin")
-  throw new Error("O seed exige fhdod_dev ou fhdod_test local com usuário administrativo explícito.");
+if (!["localhost", "127.0.0.1", "[::1]"].includes(destination.hostname) || destination.pathname !== "/fhdod_test")
+  throw new Error("O seed exige fhdod_test em loopback.");
 const adminPassword = process.env.DEMO_ADMIN_PASSWORD, managerPassword = process.env.DEMO_MANAGER_PASSWORD;
 if (!adminPassword || !managerPassword || adminPassword.length < 12 || managerPassword.length < 12)
   throw new Error("Informe DEMO_ADMIN_PASSWORD e DEMO_MANAGER_PASSWORD com pelo menos 12 caracteres.");
 const sql = postgres(target, { max: 1 });
 try {
   const [state] = await sql<{ marker: string; migrations: number }[]>`select current_setting('fhdod.disposable',true) marker,(select count(*)::int from drizzle.__drizzle_migrations) migrations`;
-  const expectedMigrations = JSON.parse(readFileSync("src/db/migrations/meta/_journal.json", "utf8")).entries.length;
-  const markerExpected = destination.pathname === "/fhdod_test" ? "true" : null;
-  if (state?.marker !== markerExpected || state.migrations !== expectedMigrations)
-    throw new Error("Banco local sem marcador esperado ou migrations incompletas.");
+  if (state?.marker !== 'true' || state.migrations !== 18) throw new Error("Banco sem marcador descartável ou migrations incompletas.");
   await sql.begin(async tx => {
     const db = tx as unknown as postgres.Sql;
     await db`select pg_advisory_xact_lock(912099,1)`;
@@ -57,19 +50,15 @@ try {
       values (${form!.id},${q.questionId},${q.questionVersionId},${q.text},'standard',${q.isNps},${q.position})`;
     await db`insert into sector_current_forms(sector_id,form_version_id) values (${sector!.id},${form!.id})`;
     const csv = ['\ufeffcodigo_setor;nome_setor;nome_turno;hora_inicio;hora_fim;dia_semana_iso'];
-    const allSectors = await db<{code:string;name:string}[]>`select code,name from sectors where deleted_at is null order by code`;
-    const field = (value: string) => /[;"\r\n]/.test(value) ? `"${value.replaceAll('"','""')}"` : value;
-    for (const activeSector of allSectors) for (let day=1;day<=7;day++) {
-      const open = activeSector.code === 'demo-fhdod';
-      csv.push(`${field(activeSector.code)};${field(activeSector.name)};${open ? 'SEM_TURNO' : 'FECHADO'};${open ? '08:00' : '00:00'};${open ? '17:00' : '00:00'};${day}`);
+    for (let day=1;day<=7;day++) {
+      csv.push(`demo-fhdod;Setor fictício de demonstração;SEM_TURNO;08:00;17:00;${day}`);
+      csv.push(`demo-fhdod-other;Outro setor fictício;FECHADO;00:00;00:00;${day}`);
     }
     const parsed = parseShiftSheet(new TextEncoder().encode(csv.join('\r\n')+'\r\n'));
     if (parsed.issues.length) throw new Error('CSV demo inválido.');
     await new PostgresShiftSheetRepository(db).replaceCurrentSheet(parsed.rows,new Date());
-    let [page] = await db<{id:number}[]>`select id from content_pages where slug='lgpd'`;
-    if (!page) [page] = await db<{id:number}[]>`insert into content_pages(slug,title) values ('lgpd','Política fictícia local') returning id`;
-    let [policy] = await db<{id:number}[]>`select id from content_page_versions where page_id=${page!.id} and is_current=true order by version_number desc limit 1`;
-    if (!policy) [policy] = await db<{id:number}[]>`insert into content_page_versions(page_id,version_number,content,is_current,created_by_user_id)
+    const [page] = await db<{id:number}[]>`insert into content_pages(slug,title) values ('lgpd','Política fictícia local') returning id`;
+    const [policy] = await db<{id:number}[]>`insert into content_page_versions(page_id,version_number,content,is_current,created_by_user_id)
       values (${page!.id},1,'Conteúdo exclusivamente fictício para demonstração local.',true,${admin!.id}) returning id`;
     for (const type of ['complaint','compliment']) await db`insert into ombudsman_tickets(sector_id,ticket_type,body,accepted_policy_version_id,policy_accepted_at)
       values (${sector!.id},${type},'Manifestação fictícia local.',${policy!.id},now())`;
